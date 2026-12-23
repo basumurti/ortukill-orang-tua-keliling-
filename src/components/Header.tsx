@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { Button, Chip, Modal, Separator } from '@heroui/react';
 import {
   RefreshCw,
-  Sparkles,
   Store,
   Package,
   TrendingUp,
@@ -17,13 +16,17 @@ import {
   CheckCircle2,
   AlertCircle,
   WifiOff,
+  X,
+  CloudUpload,
+  Truck,
 } from 'lucide-react';
 import { BrandConfig, LastUpdateInfo } from '../types';
 import { useOverlayHistory } from '../utils/useOverlayHistory';
 import { AppConfirmDialog } from './AppConfirmDialog';
 import { AnimatedTabPill } from './ui/motion/MotionPrimitives';
+import { PWAInstallButton } from './PWAInstallButton';
 
-type TabType = 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance';
+type TabType = 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance' | 'delivery';
 
 export type SyncHealthStatus = 'connected' | 'syncing' | 'error' | 'offline';
 
@@ -41,9 +44,11 @@ interface HeaderProps {
   lastUpdateInfo?: LastUpdateInfo | null;
   onSyncData: () => void;
   onResetData: () => void;
-  onOpenAiCopilot?: () => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
+  offlineQueueCount?: number;
+  isFlushingOfflineQueue?: boolean;
+  onFlushOfflineQueue?: () => void;
 }
 
 const HeaderClock: React.FC = React.memo(() => {
@@ -81,9 +86,11 @@ export const Header: React.FC<HeaderProps> = ({
   lastUpdateInfo,
   onSyncData,
   onResetData,
-  onOpenAiCopilot,
   isDarkMode = false,
   onToggleDarkMode,
+  offlineQueueCount = 0,
+  isFlushingOfflineQueue = false,
+  onFlushOfflineQueue,
 }) => {
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -121,6 +128,7 @@ export const Header: React.FC<HeaderProps> = ({
     badge?: number;
   }> = [
     { id: 'pos', label: 'Kasir', icon: Store },
+    { id: 'delivery', label: 'Order & Kirim', icon: Truck },
     { id: 'stock', label: 'Stok', icon: Package },
     { id: 'history', label: 'Laporan', icon: TrendingUp },
     { id: 'finance', label: 'Buku Kas', icon: Wallet },
@@ -229,20 +237,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </Button>
 
-            {/* AI Copilot quick button on xl desktop only */}
-            {onOpenAiCopilot && (
-              <Button
-                variant="outline"
-                onPress={onOpenAiCopilot}
-                aria-label="Buka AI Copilot Kasir"
-                className="hidden xl:inline-flex min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)] text-xs font-bold whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-                <span>AI Kasir</span>
-              </Button>
-            )}
-
-            {/* 2. Menu ⋮ Button (Dark mode, AI Kasir, Sheets Info, Shift/Clock, Reset Data Demo) */}
+            {/* 2. Menu ⋮ Button (Dark mode, Sheets Info, Shift/Clock, Reset Data) */}
             <Button
               isIconOnly
               variant="outline"
@@ -274,8 +269,8 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
 
               {/* Fixed Top */}
-              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
-                <div className="min-w-0">
+              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
                   <Modal.Heading className="text-sm font-extrabold text-[var(--foreground)] truncate">
                     {brand.NAME}
                   </Modal.Heading>
@@ -285,10 +280,16 @@ export const Header: React.FC<HeaderProps> = ({
                     <HeaderClock />
                   </p>
                 </div>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setIsHeaderMenuOpen(false)}
                   aria-label="Tutup menu"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {/* Scrollable Body */}
@@ -336,7 +337,32 @@ export const Header: React.FC<HeaderProps> = ({
                         : `Pembaruan terakhir: ${lastUpdateInfo?.formatted}`}
                     </p>
                   )}
+                  {offlineQueueCount > 0 && (
+                    <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[var(--accent)] flex items-center gap-1.5 min-w-0">
+                        <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{offlineQueueCount} transaksi offline menunggu</span>
+                      </span>
+                      {onFlushOfflineQueue && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          isDisabled={isFlushingOfflineQueue}
+                          onPress={() => {
+                            onFlushOfflineQueue();
+                            setIsHeaderMenuOpen(false);
+                          }}
+                          className="h-9 min-h-[36px] px-3 rounded-xl text-xs font-bold shrink-0"
+                        >
+                          {isFlushingOfflineQueue ? 'Mengirim...' : 'Kirim'}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {/* PWA Install Button */}
+                <PWAInstallButton onAfterAction={() => setIsHeaderMenuOpen(false)} />
 
                 {/* Theme Toggle */}
                 {onToggleDarkMode && (
@@ -373,32 +399,6 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <Chip.Label>{isDarkMode ? 'Gelap' : 'Terang'}</Chip.Label>
                     </Chip>
-                  </button>
-                )}
-
-                {/* AI Copilot */}
-                {onOpenAiCopilot && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsHeaderMenuOpen(false);
-                      onOpenAiCopilot();
-                    }}
-                    className="w-full min-h-[52px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] transition-colors active:scale-[0.98] text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 flex items-center justify-center shrink-0">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-bold text-[var(--foreground)] truncate">
-                          AI Copilot Kasir
-                        </p>
-                        <p className="text-[11px] text-[var(--muted)] truncate">
-                          Bantuan suara & teks cepat
-                        </p>
-                      </div>
-                    </div>
                   </button>
                 )}
 

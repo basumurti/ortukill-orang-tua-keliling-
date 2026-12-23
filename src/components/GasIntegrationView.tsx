@@ -371,7 +371,7 @@ export const GasIntegrationView: React.FC<GasIntegrationViewProps> = ({ onSyncCo
                 onPress={checkScriptVersion}
                 isDisabled={checkingVersion}
                 aria-label="Periksa ulang versi Apps Script yang terpasang"
-                className="text-[11px] font-bold px-3 rounded-full border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] text-[var(--muted)] hover:text-[var(--foreground)] min-h-[36px]"
+                className="text-[11px] font-bold px-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] text-[var(--muted)] hover:text-[var(--foreground)] min-h-[40px]"
               >
                 Cek ulang
               </Button>

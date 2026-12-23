@@ -28,6 +28,7 @@ import {
   Filter,
   Copy,
   Check,
+  X,
   FileText,
   MessageSquare,
   AlertTriangle,
@@ -149,7 +150,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
     const d = String(now.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   });
-  const [showReportText, setShowReportText] = useState<boolean>(true);
+  const [showReportText, setShowReportText] = useState<boolean>(false);
   const [isCopiedReport, setIsCopiedReport] = useState<boolean>(false);
 
   // SECTION 2: Target Editing Modal State
@@ -290,7 +291,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
     barisTeks.sort((a, b) => b.length - a.length);
 
     const daftar = barisTeks.length > 0 ? barisTeks.join('\n') : '(Tidak ada transaksi)';
-    const fmtNumber = (num: number) => new Intl.NumberFormat('en-US').format(Math.round(num));
+    const fmtNumber = (num: number) => new Intl.NumberFormat('id-ID').format(Math.round(num));
 
     const fullReportText = [
       'REPORT HARIAN',
@@ -1298,12 +1299,16 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
           {/* Quick Month Filter Buttons */}
           <Button
             size="sm"
-            variant={selectedMonth === 'ALL' ? 'primary' : 'secondary'}
+            variant={selectedMonth === 'ALL' ? 'primary' : 'outline'}
             onPress={() => {
               setSelectedMonth('ALL');
               setTargetGrain('BULANAN');
             }}
-            className="rounded-full text-xs font-bold min-h-[44px] px-4"
+            className={`rounded-xl text-xs font-bold min-h-[44px] px-4 border ${
+              selectedMonth === 'ALL'
+                ? 'border-transparent'
+                : 'bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)]'
+            }`}
           >
             Semua Bulan
           </Button>
@@ -1314,12 +1319,16 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
             return (
               <Button
                 size="sm"
-                variant={selectedMonth === curStr ? 'primary' : 'secondary'}
+                variant={selectedMonth === curStr ? 'primary' : 'outline'}
                 onPress={() => {
                   setSelectedMonth(curStr);
                   setTargetGrain('BULANAN');
                 }}
-                className="rounded-full text-xs font-bold min-h-[44px] px-4"
+                className={`rounded-xl text-xs font-bold min-h-[44px] px-4 border ${
+                  selectedMonth === curStr
+                    ? 'border-transparent'
+                    : 'bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)]'
+                }`}
               >
                 Bulan Ini ({formatMonthLabel(curStr)})
               </Button>
@@ -1335,7 +1344,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
                 setTargetGrain('BULANAN');
               }}
               aria-label="Pilih bulan analisis"
-              className="appearance-none bg-[var(--surface-secondary)] text-[var(--foreground)] text-xs font-bold pl-3.5 pr-8 py-2 rounded-full border border-[var(--border)] hover:border-[var(--accent)] focus:outline-none focus:border-[var(--accent)] cursor-pointer min-h-[44px] [color-scheme:light] dark:[color-scheme:dark]"
+              className="appearance-none bg-[var(--surface-secondary)] text-[var(--foreground)] text-xs font-bold pl-3.5 pr-8 py-2 rounded-xl border border-[var(--border)] hover:border-[var(--accent)] focus:outline-none focus:border-[var(--accent)] cursor-pointer min-h-[44px] [color-scheme:light] dark:[color-scheme:dark]"
             >
               <option value="ALL" className="bg-[var(--surface)] text-[var(--foreground)]">Pilih Bulan Lain...</option>
               {availableMonths.map((ym) => (
@@ -1369,35 +1378,29 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
       </Card>
 
       {/* ========================================================= */}
-      {/* 1. REPORT HARIAN WHATSAPP (Sesuai Aturan Mutlak)          */}
+      {/* 1. REPORT HARIAN WHATSAPP (Ringkas, Logika Asli Sheets)    */}
       {/* ========================================================= */}
       <section id="sec-report-wa">
-        <Card className="bg-[var(--surface)] rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-[var(--border)] shadow-none gap-4">
-          {/* Header Kartu: Judul di kiri & Pilihan Tanggal di sebelah kanan judul */}
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-4 border-b border-[var(--separator)]">
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[var(--success-soft)] text-emerald-700 dark:text-[var(--success)] flex items-center justify-center flex-shrink-0 border border-[var(--success)]/35">
-                <FileText className="w-5 h-5" />
+        <Card className="bg-[var(--surface)] rounded-2xl p-3 sm:p-4 border border-[var(--border)] shadow-none gap-2.5">
+          {/* Baris 1: Judul Ringkas + Pemilih Tanggal + Aksi Cepat */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--success-soft)] text-emerald-700 dark:text-[var(--success)] flex items-center justify-center shrink-0 border border-[var(--success)]/35">
+                <FileText className="w-4 h-4" />
               </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-base sm:text-lg font-extrabold text-[var(--foreground)] tracking-tight">
-                    Report Harian (Teks &amp; WA)
-                  </h3>
-                  <Chip size="sm" variant="soft" color="success" className="border border-[var(--success)]/35 text-[10px] font-bold">
-                    <Chip.Label>Formula Sheets</Chip.Label>
-                  </Chip>
-                </div>
-                <p className="text-xs text-[var(--muted)] mt-0.5">
-                  Format teks rekap botol, omset, dan cuan siap kirim ke WhatsApp / Catatan.
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-[var(--foreground)] tracking-tight truncate">
+                  Report Harian (Teks &amp; WA)
+                </h3>
+                <p className="text-[11px] text-[var(--muted)] truncate">
+                  {dailyReportData.formattedDateHeader} · {dailyReportData.itemCount} produk · {dailyReportData.trxCount} nota
                 </p>
               </div>
             </div>
 
-            {/* Pilihan Tanggal di Sebelah Judul Kartu & Tombol Aksi */}
-            <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
-              {/* Navigasi Cepat Tanggal: <, Picker, > */}
-              <div className="flex items-center bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-1 gap-1 min-h-[44px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Navigasi Cepat Tanggal */}
+              <div className="flex items-center bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-0.5 gap-0.5 min-h-[40px]">
                 <Button
                   type="button"
                   isIconOnly
@@ -1405,21 +1408,17 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
                   variant="ghost"
                   onPress={() => handleShiftReportDate(-1)}
                   aria-label="Hari Sebelumnya"
-                  className="min-w-[40px] min-h-[40px] rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] text-xs font-bold"
+                  className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] text-xs font-bold"
                 >
                   ◀
                 </Button>
-
-                <div className="relative flex items-center">
-                  <input
-                    type="date"
-                    value={selectedReportDate}
-                    onChange={(e) => e.target.value && setSelectedReportDate(e.target.value)}
-                    aria-label="Pilih tanggal report"
-                    className="bg-transparent text-xs font-bold text-[var(--foreground)] px-2 py-1 focus:outline-none cursor-pointer [color-scheme:light] dark:[color-scheme:dark]"
-                  />
-                </div>
-
+                <input
+                  type="date"
+                  value={selectedReportDate}
+                  onChange={(e) => e.target.value && setSelectedReportDate(e.target.value)}
+                  aria-label="Pilih tanggal report"
+                  className="bg-transparent text-xs font-bold text-[var(--foreground)] px-1.5 py-1 focus:outline-none cursor-pointer [color-scheme:light] dark:[color-scheme:dark]"
+                />
                 <Button
                   type="button"
                   isIconOnly
@@ -1427,17 +1426,16 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
                   variant="ghost"
                   onPress={() => handleShiftReportDate(1)}
                   aria-label="Hari Berikutnya"
-                  className="min-w-[40px] min-h-[40px] rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface)] text-xs font-bold"
+                  className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] text-xs font-bold"
                 >
                   ▶
                 </Button>
               </div>
 
-              {/* Tombol Cepat: Hari Ini */}
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="outline"
                 onPress={() => {
                   const now = new Date();
                   const y = now.getFullYear();
@@ -1445,122 +1443,106 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
                   const d = String(now.getDate()).padStart(2, '0');
                   setSelectedReportDate(`${y}-${m}-${d}`);
                 }}
-                className="px-3 rounded-xl text-xs font-bold min-h-[44px] border border-[var(--border)]"
+                className="px-2.5 rounded-xl text-xs font-bold min-h-[40px] bg-[var(--surface-secondary)] border border-[var(--border)]"
               >
                 Hari Ini
               </Button>
 
-              {/* Tombol Text (Toggle Tampilkan / Sembunyikan Teks) */}
               <Button
                 type="button"
                 size="sm"
                 variant={showReportText ? 'primary' : 'outline'}
                 onPress={() => setShowReportText((prev) => !prev)}
                 aria-label="Tampilkan atau sembunyikan preview teks report"
-                className="px-3.5 rounded-xl text-xs font-bold min-h-[44px]"
+                className="px-3 rounded-xl text-xs font-bold min-h-[40px]"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>{showReportText ? 'Tutup Teks' : 'Lihat Teks'}</span>
+                <span>{showReportText ? 'Tutup' : 'Lihat Teks'}</span>
               </Button>
 
-              {/* Tombol Copy Text */}
               <Button
                 type="button"
                 size="sm"
                 variant="primary"
                 onPress={handleCopyReportText}
                 aria-label="Salin isi teks report ke clipboard"
-                className={`px-4 rounded-xl text-xs font-bold min-h-[44px] ${
+                className={`px-3 rounded-xl text-xs font-bold min-h-[40px] ${
                   isCopiedReport ? 'bg-[var(--success)] text-[var(--success-foreground)]' : ''
                 }`}
               >
                 {isCopiedReport ? (
                   <>
-                    <Check className="w-4 h-4 stroke-[3]" />
-                    <span>Tersalin!</span>
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    <span>Tersalin</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-4 h-4" />
-                    <span>Salin Teks</span>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin</span>
                   </>
                 )}
               </Button>
 
-              {/* Tombol Kirim WhatsApp */}
               <a
                 href={`https://wa.me/?text=${encodeURIComponent(dailyReportData.fullReportText)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--success)] hover:opacity-90 text-[var(--success-foreground)] transition-opacity cursor-pointer min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-[var(--success)] hover:opacity-90 text-[var(--success-foreground)] transition-opacity cursor-pointer min-h-[40px]"
                 aria-label="Kirim langsung teks report ke WhatsApp"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>WhatsApp</span>
+                <span>WA</span>
               </a>
             </div>
           </div>
 
-          {/* 3 Metric Summary: QTY BTL, OMSET, CUAN */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-            <Card className="bg-[var(--surface-secondary)] p-3.5 gap-1 rounded-2xl border border-[var(--border)] shadow-none">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                QTY BTL (Total Botol Fisik)
-              </p>
-              <p className="text-lg sm:text-xl font-extrabold text-[var(--foreground)] mt-0.5 tabular-nums font-mono">
-                {dailyReportData.totalBtl} <span className="text-xs font-bold text-[var(--muted)]">Btl</span>
-              </p>
-            </Card>
+          {/* Baris 2: Strip 3 Ringkasan Sejajar Tipis (id-ID) */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-[var(--surface-secondary)] px-3 py-2 rounded-xl border border-[var(--border)] flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] truncate">
+                QTY BTL
+              </span>
+              <span className="text-sm sm:text-base font-extrabold text-[var(--foreground)] tabular-nums font-mono truncate">
+                {dailyReportData.totalBtl} <span className="text-[10px] font-bold text-[var(--muted)]">Btl</span>
+              </span>
+            </div>
 
-            <Card className="bg-[var(--surface-secondary)] p-3.5 gap-1 rounded-2xl border border-[var(--border)] shadow-none">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+            <div className="bg-[var(--surface-secondary)] px-3 py-2 rounded-xl border border-[var(--border)] flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] truncate">
                 OMSET
-              </p>
-              <p className="text-lg sm:text-xl font-extrabold text-[var(--foreground)] mt-0.5 tabular-nums font-mono">
-                Rp {new Intl.NumberFormat('en-US').format(Math.round(dailyReportData.totalOmset))}
-              </p>
-            </Card>
+              </span>
+              <span className="text-sm sm:text-base font-extrabold text-[var(--foreground)] tabular-nums font-mono truncate">
+                Rp {new Intl.NumberFormat('id-ID').format(Math.round(dailyReportData.totalOmset))}
+              </span>
+            </div>
 
-            <Card className="bg-[var(--success-soft)] p-3.5 gap-1 rounded-2xl border border-[var(--success)]/35 shadow-none">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-[var(--success)]">
-                CUAN (Margin Kotor)
-              </p>
-              <p className="text-lg sm:text-xl font-extrabold text-emerald-700 dark:text-[var(--success)] mt-0.5 tabular-nums font-mono">
-                Rp {new Intl.NumberFormat('en-US').format(Math.round(dailyReportData.totalMargin))}
-              </p>
-            </Card>
+            <div className="bg-[var(--success-soft)] px-3 py-2 rounded-xl border border-[var(--success)]/35 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-[var(--success)] truncate">
+                CUAN
+              </span>
+              <span className="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-[var(--success)] tabular-nums font-mono truncate">
+                Rp {new Intl.NumberFormat('id-ID').format(Math.round(dailyReportData.totalMargin))}
+              </span>
+            </div>
           </div>
 
-          {/* Text Preview Box */}
+          {/* Text Preview Box (Kompak saat dibuka) */}
           {showReportText && (
-            <div className="space-y-2 animate-in fade-in duration-150">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)] px-1">
-                <span className="font-semibold flex items-center gap-1.5 text-[var(--foreground)]">
-                  <span className="w-2 h-2 rounded-full bg-[var(--success)] animate-pulse" />
-                  Format teks siap kirim ({dailyReportData.formattedDateHeader}):
-                </span>
-                <span className="text-[11px] font-mono text-[var(--muted)] tabular-nums">
-                  {dailyReportData.itemCount} jenis produk • {dailyReportData.trxCount} nota
-                </span>
-              </div>
-
-              <div className="relative group">
-                <pre className="w-full p-4 pr-14 bg-[var(--background)] text-[var(--foreground)] rounded-2xl text-xs sm:text-sm font-mono leading-relaxed overflow-x-auto whitespace-pre select-all border border-[var(--border)] max-h-72">
-                  {dailyReportData.fullReportText}
-                </pre>
-
-                <Button
-                  type="button"
-                  isIconOnly
-                  size="sm"
-                  variant="outline"
-                  onPress={handleCopyReportText}
-                  aria-label="Salin Teks"
-                  className="absolute top-3 right-3 bg-[var(--surface)] text-[var(--foreground)] rounded-xl border border-[var(--border)] min-h-[44px] min-w-[44px] shadow-xs"
-                >
-                  {isCopiedReport ? <Check className="w-4 h-4 text-emerald-700 dark:text-[var(--success)]" /> : <Copy className="w-4 h-4" />}
-                </Button>
-              </div>
+            <div className="relative animate-in fade-in duration-150">
+              <pre className="w-full p-3 pr-12 bg-[var(--background)] text-[var(--foreground)] rounded-xl text-xs font-mono leading-relaxed overflow-auto whitespace-pre select-all border border-[var(--border)] max-h-48">
+                {dailyReportData.fullReportText}
+              </pre>
+              <Button
+                type="button"
+                isIconOnly
+                size="sm"
+                variant="outline"
+                onPress={handleCopyReportText}
+                aria-label="Salin Teks"
+                className="absolute top-2 right-2 bg-[var(--surface)] text-[var(--foreground)] rounded-xl border border-[var(--border)] w-9 h-9 min-w-[36px] min-h-[36px] p-0"
+              >
+                {isCopiedReport ? <Check className="w-4 h-4 m-0 text-emerald-700 dark:text-[var(--success)]" /> : <Copy className="w-4 h-4 m-0" />}
+              </Button>
             </div>
           )}
         </Card>
@@ -1927,7 +1909,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
           </div>
 
           {/* Metric Selector for Top Products: QTY | CUAN | OMSET */}
-          <div className="flex items-center bg-[var(--surface)] p-1 rounded-full border border-[var(--border)] self-start sm:self-auto overflow-x-auto max-w-full no-scrollbar gap-1">
+          <div className="flex items-center bg-[var(--surface)] p-1 rounded-xl border border-[var(--border)] self-start sm:self-auto overflow-x-auto max-w-full no-scrollbar gap-1">
             <span className="text-[10px] font-bold text-[var(--muted)] px-2.5 uppercase whitespace-nowrap">Urutkan:</span>
             {([
               { id: 'QTY', label: 'Terlaris (Botol)' },
@@ -1941,14 +1923,14 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
                   size="sm"
                   variant="ghost"
                   onPress={() => setProductRankingMetric(item.id)}
-                  className={`relative rounded-full text-xs font-bold whitespace-nowrap min-h-[38px] px-3 ${
+                  className={`relative rounded-lg text-xs font-bold whitespace-nowrap min-h-[40px] px-3 ${
                     isSelected ? 'text-[var(--accent-foreground)]' : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
                   {isSelected && (
                     <AnimatedTabPill
                       layoutId="history-ranking-pill"
-                      className="absolute inset-0 rounded-full bg-[var(--accent)] pointer-events-none"
+                      className="absolute inset-0 rounded-lg bg-[var(--accent)] pointer-events-none"
                     />
                   )}
                   <span className="relative z-10">{item.label}</span>
@@ -2723,15 +2705,23 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
             <Modal.Dialog className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] w-full flex flex-col">
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
               <form onSubmit={handleTargetSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-                <Modal.Header className="px-5 pt-2.5 pb-3 border-b border-[var(--separator)] shrink-0 pr-14 flex-row items-center gap-2">
-                  <Target className="w-5 h-5 text-[var(--accent)] shrink-0" />
-                  <Modal.Heading className="font-bold text-[var(--foreground)] text-sm">
-                    Setel Target Omzet Bulanan
-                  </Modal.Heading>
-                  <Modal.CloseTrigger
+                <Modal.Header className="px-5 pt-2.5 pb-3 border-b border-[var(--separator)] shrink-0 flex-row items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Target className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                    <Modal.Heading className="font-bold text-[var(--foreground)] text-sm truncate">
+                      Setel Target Omzet Bulanan
+                    </Modal.Heading>
+                  </div>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="outline"
+                    onPress={() => setIsEditingTarget(false)}
                     aria-label="Tutup modal target"
-                    className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                  />
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                  >
+                    <X className="w-4 h-4 m-0" />
+                  </Button>
                 </Modal.Header>
 
                 <Modal.Body className="!mt-0 flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
@@ -2785,20 +2775,28 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
               {deletingTrx && (
                 <>
-                  <Modal.Header className="px-5 pt-2.5 pb-3 border-b border-[var(--separator)] shrink-0 pr-14 flex-row items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-2xl bg-[var(--danger-soft)] border border-[var(--danger)]/35 flex items-center justify-center shrink-0">
-                      <Trash2 className="w-5 h-5 text-red-700 dark:text-[var(--danger)]" />
+                  <Modal.Header className="px-5 pt-2.5 pb-3 border-b border-[var(--separator)] shrink-0 flex-row items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger)]/35 flex items-center justify-center shrink-0">
+                        <Trash2 className="w-5 h-5 text-red-700 dark:text-[var(--danger)]" />
+                      </div>
+                      <div className="min-w-0">
+                        <Modal.Heading className="font-extrabold text-[var(--foreground)] text-sm truncate">
+                          Hapus Transaksi &amp; Hapus di Sheets
+                        </Modal.Heading>
+                        <p className="text-[11px] text-[var(--muted)] font-mono truncate">ID: {deletingTrx.id}</p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <Modal.Heading className="font-extrabold text-[var(--foreground)] text-sm truncate">
-                        Hapus Transaksi &amp; Hapus di Sheets
-                      </Modal.Heading>
-                      <p className="text-[11px] text-[var(--muted)] font-mono truncate">ID: {deletingTrx.id}</p>
-                    </div>
-                    <Modal.CloseTrigger
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="outline"
+                      onPress={() => setDeletingTrx(null)}
                       aria-label="Tutup modal hapus transaksi"
-                      className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                    />
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                    >
+                      <X className="w-4 h-4 m-0" />
+                    </Button>
                   </Modal.Header>
 
                   <Modal.Body className="!mt-0 flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-3.5">

@@ -6,7 +6,10 @@ import {
   Clock,
   ArrowDownCircle,
   FileCheck,
-  Plus
+  Plus,
+  MessageSquare,
+  Copy,
+  Check
 } from 'lucide-react';
 import { ShiftRecord, BrandConfig } from '../types';
 import { formatRupiah } from '../services/storageService';
@@ -45,10 +48,98 @@ export const ShiftClosingView: React.FC<ShiftClosingViewProps> = ({
   const [newCashier, setNewCashier] = useState('Kasir Kediri');
   const [newStartingCash, setNewStartingCash] = useState<number>(100000);
   const [showZeroCashConfirm, setShowZeroCashConfirm] = useState(false);
+  const [copiedShiftId, setCopiedShiftId] = useState<string | null>(null);
 
   const totalExpenses = (currentShift.expenses || []).reduce((sum, e) => sum + e.amount, 0);
   const expectedCashInDrawer = currentShift.startingCash + todayCashSales - totalExpenses;
   const difference = actualCashCounted - expectedCashInDrawer;
+
+  const buildShiftWhatsAppText = (data: {
+    statusLabel: string;
+    cashierName: string;
+    startTime: string;
+    endTime?: string;
+    startingCash: number;
+    cashSales: number;
+    qrisSales?: number;
+    transferSales?: number;
+    expenses: Array<{ description: string; amount: number; time: string }>;
+    actualCash: number;
+    notes?: string;
+  }) => {
+    const expTotal = data.expenses.reduce((s, e) => s + e.amount, 0);
+    const targetCash = data.startingCash + data.cashSales - expTotal;
+    const diff = data.actualCash - targetCash;
+    const diffText =
+      diff === 0
+        ? 'KLOP / SESUAI (Rp 0)'
+        : diff > 0
+        ? `SURPLUS +${formatRupiah(diff)}`
+        : `MINUS -${formatRupiah(Math.abs(diff))}`;
+    const totalNonCash = (data.qrisSales || 0) + (data.transferSales || 0);
+    const grandSales = data.cashSales + totalNonCash;
+    const expenseLines =
+      data.expenses.length > 0
+        ? data.expenses.map((e) => `  • ${e.description} (${e.time}): -${formatRupiah(e.amount)}`).join('\n')
+        : '  (Tidak ada kas keluar)';
+
+    return [
+      `*LAPORAN TUTUP SHIFT - ${brand.NAME}*`,
+      `Status: ${data.statusLabel}`,
+      `Kasir: ${data.cashierName}`,
+      `Waktu: ${data.startTime} — ${data.endTime || 'Sekarang'}`,
+      `--------------------------------`,
+      `Modal Awal      : ${formatRupiah(data.startingCash)}`,
+      `Penjualan Tunai : +${formatRupiah(data.cashSales)}`,
+      `Kas Keluar      : -${formatRupiah(expTotal)}`,
+      expenseLines,
+      `Target Laci     : ${formatRupiah(targetCash)}`,
+      `Fisik Dihitung  : ${formatRupiah(data.actualCash)}`,
+      `*Selisih         : ${diffText}*`,
+      ...(data.qrisSales !== undefined || data.transferSales !== undefined
+        ? [
+            `--------------------------------`,
+            `QRIS            : ${formatRupiah(data.qrisSales || 0)}`,
+            `Transfer Bank   : ${formatRupiah(data.transferSales || 0)}`,
+            `*Total Omset     : ${formatRupiah(grandSales)}*`,
+          ]
+        : []),
+      ...(data.notes?.trim() ? [`--------------------------------`, `Catatan: ${data.notes.trim()}`] : []),
+    ].join('\n');
+  };
+
+  const handleShareShiftWA = (text: string) => {
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCopyShiftSummary = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedShiftId(id);
+    window.setTimeout(() => setCopiedShiftId((prev) => (prev === id ? null : prev)), 2500);
+  };
+
+  const activeShiftWaText = buildShiftWhatsAppText({
+    statusLabel: currentShift.status === 'OPEN' ? 'Draf Shift Aktif' : 'Shift Ditutup',
+    cashierName: currentShift.cashierName,
+    startTime: currentShift.startTime,
+    endTime: currentShift.endTime,
+    startingCash: currentShift.startingCash,
+    cashSales: todayCashSales,
+    qrisSales: todayQrisSales,
+    transferSales: todayTransferSales,
+    expenses: currentShift.expenses || [],
+    actualCash: currentShift.status === 'OPEN' ? actualCashCounted : currentShift.actualCash || 0,
+    notes: currentShift.status === 'OPEN' ? closingNotes : currentShift.notes,
+  });
 
   const handleAddExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,14 +189,24 @@ export const ShiftClosingView: React.FC<ShiftClosingViewProps> = ({
           </div>
         </div>
 
-        <Button
-          variant="outline"
-          onPress={handlePrintShiftReport}
-          className="rounded-xl bg-[var(--surface-secondary)] text-[var(--foreground)] border-[var(--border)] text-xs font-semibold min-h-[44px] w-full sm:w-auto px-4"
-        >
-          <Printer className="w-4 h-4 text-[var(--accent)]" />
-          <span>Cetak Laporan Shift</span>
-        </Button>
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
+          <Button
+            variant="outline"
+            onPress={() => handleShareShiftWA(activeShiftWaText)}
+            className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--success-soft)] text-emerald-700 dark:text-[var(--success)] border border-[var(--success)]/35 text-xs font-bold gap-1.5"
+          >
+            <MessageSquare className="w-4 h-4 m-0 shrink-0" />
+            <span>Kirim WA</span>
+          </Button>
+          <Button
+            variant="outline"
+            onPress={handlePrintShiftReport}
+            className="h-11 min-h-[44px] px-3.5 rounded-xl bg-[var(--surface-secondary)] text-[var(--foreground)] border border-[var(--border)] text-xs font-bold gap-1.5"
+          >
+            <Printer className="w-4 h-4 m-0 text-[var(--accent)] shrink-0" />
+            <span>Cetak</span>
+          </Button>
+        </div>
       </Card>
 
       {currentShift.status === 'OPEN' ? (
@@ -303,14 +404,40 @@ export const ShiftClosingView: React.FC<ShiftClosingViewProps> = ({
                 />
               </div>
 
-              <Button
-                variant="primary"
-                fullWidth
-                onPress={handleCloseShiftSubmit}
-                className="w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider min-h-[48px]"
-              >
-                Tutup Shift &amp; Simpan Laporan
-              </Button>
+              <div className="space-y-2">
+                <Button
+                  variant="primary"
+                  fullWidth
+                  onPress={handleCloseShiftSubmit}
+                  className="h-12 min-h-[48px] px-4 rounded-xl border border-transparent font-extrabold text-xs uppercase tracking-wider"
+                >
+                  Tutup Shift &amp; Simpan Laporan
+                </Button>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="outline"
+                    fullWidth
+                    onPress={() => handleShareShiftWA(activeShiftWaText)}
+                    className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--success-soft)] border border-[var(--success)]/35 text-emerald-700 dark:text-[var(--success)] font-bold text-xs gap-1.5"
+                  >
+                    <MessageSquare className="w-4 h-4 m-0 shrink-0" />
+                    <span>Bagikan ke WA</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    fullWidth
+                    onPress={() => void handleCopyShiftSummary('active', activeShiftWaText)}
+                    className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)] font-bold text-xs gap-1.5"
+                  >
+                    {copiedShiftId === 'active' ? (
+                      <Check className="w-4 h-4 m-0 text-emerald-600 dark:text-[var(--success)] shrink-0" />
+                    ) : (
+                      <Copy className="w-4 h-4 m-0 text-[var(--muted)] shrink-0" />
+                    )}
+                    <span>{copiedShiftId === 'active' ? 'Tersalin' : 'Salin Rekap'}</span>
+                  </Button>
+                </div>
+              </div>
             </Card>
           </div>
         </div>
@@ -412,6 +539,58 @@ export const ShiftClosingView: React.FC<ShiftClosingViewProps> = ({
                       {formatRupiah(sh.difference || 0)}
                     </span>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border)]">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      const text = buildShiftWhatsAppText({
+                        statusLabel: 'Shift Ditutup',
+                        cashierName: sh.cashierName,
+                        startTime: sh.startTime,
+                        endTime: sh.endTime,
+                        startingCash: sh.startingCash,
+                        cashSales: sh.cashSales,
+                        expenses: sh.expenses || [],
+                        actualCash: sh.actualCash || 0,
+                        notes: sh.notes,
+                      });
+                      handleShareShiftWA(text);
+                    }}
+                    className="h-9 min-h-[36px] px-3 rounded-xl bg-[var(--success-soft)] border border-[var(--success)]/35 text-emerald-700 dark:text-[var(--success)] font-bold text-xs gap-1.5 flex-1 sm:flex-none"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 m-0 shrink-0" />
+                    <span>Kirim WA</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    isIconOnly
+                    variant="outline"
+                    aria-label={`Salin rekap shift ${sh.cashierName}`}
+                    onPress={() => {
+                      const text = buildShiftWhatsAppText({
+                        statusLabel: 'Shift Ditutup',
+                        cashierName: sh.cashierName,
+                        startTime: sh.startTime,
+                        endTime: sh.endTime,
+                        startingCash: sh.startingCash,
+                        cashSales: sh.cashSales,
+                        expenses: sh.expenses || [],
+                        actualCash: sh.actualCash || 0,
+                        notes: sh.notes,
+                      });
+                      void handleCopyShiftSummary(sh.id, text);
+                    }}
+                    className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                  >
+                    {copiedShiftId === sh.id ? (
+                      <Check className="w-3.5 h-3.5 m-0 text-emerald-600 dark:text-[var(--success)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 m-0" />
+                    )}
+                  </Button>
                 </div>
               </div>
             ))}

@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   PlusCircle,
+  Edit3,
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { TransactionReceipt, BrandConfig } from '../types';
@@ -30,6 +31,7 @@ interface ReceiptModalProps {
   onNewTransaction?: () => void;
   onVoidTransaction?: (id: string, reason: string) => void;
   onDeleteTransaction?: (id: string) => void;
+  onEditReceipt?: (receipt: TransactionReceipt) => void;
   onShowToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
 }
 
@@ -62,6 +64,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   onNewTransaction,
   onVoidTransaction,
   onDeleteTransaction,
+  onEditReceipt,
   onShowToast,
 }) => {
   const [copiedPng, setCopiedPng] = useState(false);
@@ -631,25 +634,27 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Button
                       isIconOnly
+                      size="sm"
                       variant="outline"
                       id="btn-receipt-more"
                       onPress={() => setShowMoreMenu(true)}
                       aria-label="Menu opsi struk lainnya"
-                      className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] border-[var(--border)] text-[var(--foreground)]"
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground)]"
                     >
-                      <MoreHorizontal className="w-4 h-4" />
+                      <MoreHorizontal className="w-4 h-4 m-0" />
                     </Button>
                     <Button
                       isIconOnly
+                      size="sm"
                       variant="outline"
                       onPress={onClose}
                       aria-label="Tutup struk"
-                      className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-4 h-4 m-0" />
                     </Button>
                   </div>
                 </div>
@@ -707,6 +712,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                         <div className="flex justify-between gap-2">
                           <span>Pelanggan</span>
                           <span className="font-semibold text-stone-900 text-right">{receipt.customerName}</span>
+                        </div>
+                      )}
+                      {receipt.notes && (
+                        <div className="flex justify-between gap-2 items-start">
+                          <span className="shrink-0">Alamat/Info</span>
+                          <span className="text-stone-700 text-right break-words max-w-[68%]">{receipt.notes}</span>
                         </div>
                       )}
                     </div>
@@ -808,7 +819,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
               </Modal.Body>
 
-              {/* ZONA 3 (BAWAH MENEMPEL, SAFE AREA): Baris 1 (3 tombol sama besar) + Baris 2 (Transaksi Baru penuh) */}
+              {/* ZONA 3 (BAWAH MENEMPEL, SAFE AREA): Baris 1 (2 tombol gambar sejajar) + Baris 2 (Cetak + Transaksi Baru) */}
               <Modal.Footer className="!mt-0 px-3.5 sm:px-4 pt-3 pb-safe bg-[var(--surface)] border-t border-[var(--border)] shrink-0 flex-col items-stretch gap-2">
                 {pngStatus === 'error' && (
                   <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-xs">
@@ -819,72 +830,77 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       size="sm"
                       variant="danger"
                       onPress={() => void prepareReceiptPng()}
-                      className="min-h-[34px] rounded-lg font-bold shrink-0"
+                      className="h-9 min-h-[36px] px-3 rounded-lg font-bold text-xs gap-1.5 shrink-0"
                     >
-                      <RefreshCw className="w-3 h-3" />
+                      <RefreshCw className="w-3.5 h-3.5 m-0 shrink-0" />
                       <span>Coba lagi</span>
                     </Button>
                   </div>
                 )}
 
-                {/* Baris 1: 3 tombol sejajar sama besar (>= 48px) */}
-                <div className="grid grid-cols-3 gap-2 w-full">
+                {/* Baris 1: 2 tombol aksi gambar sama lebar & tinggi */}
+                <div className="grid grid-cols-2 gap-2 w-full">
                   <Button
+                    fullWidth
                     id="share-receipt-png-button"
                     onPress={handleShareImage}
                     isDisabled={isPreparingPng}
-                    className="min-h-[48px] h-auto px-2 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex-col gap-0.5"
+                    className="h-11 min-h-[44px] px-3 rounded-xl border border-transparent bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5"
                   >
                     {isPreparingPng ? (
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      <Loader2 className="w-4 h-4 m-0 animate-spin shrink-0" />
                     ) : (
-                      <Share2 className="w-4 h-4 shrink-0" />
+                      <Share2 className="w-4 h-4 m-0 shrink-0" />
                     )}
-                    <span className="truncate max-w-full leading-tight">
+                    <span className="truncate">
                       {isPreparingPng ? 'Menyiapkan...' : 'Kirim Gambar'}
                     </span>
                   </Button>
 
                   <Button
+                    fullWidth
                     variant="outline"
                     id="copy-receipt-png-button"
                     onPress={handleCopyImage}
                     isDisabled={isPreparingPng}
-                    className="min-h-[48px] h-auto px-2 py-2 rounded-xl bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)] font-bold text-[11px] flex-col gap-0.5"
+                    className="h-11 min-h-[44px] px-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)] font-bold text-xs gap-1.5"
                   >
                     {isPreparingPng ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)] shrink-0" />
+                      <Loader2 className="w-4 h-4 m-0 animate-spin text-[var(--accent)] shrink-0" />
                     ) : copiedPng ? (
-                      <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-[var(--success)] shrink-0" />
+                      <CheckCheck className="w-4 h-4 m-0 text-emerald-600 dark:text-[var(--success)] shrink-0" />
                     ) : (
-                      <Copy className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <Copy className="w-4 h-4 m-0 text-[var(--accent)] shrink-0" />
                     )}
-                    <span className="truncate max-w-full leading-tight">
+                    <span className="truncate">
                       {isPreparingPng ? 'Menyiapkan...' : copiedPng ? 'Tersalin' : 'Salin Gambar'}
                     </span>
                   </Button>
-
-                  <Button
-                    variant="outline"
-                    onPress={handlePrint}
-                    className="min-h-[48px] h-auto px-2 py-2 rounded-xl bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)] font-bold text-[11px] flex-col gap-0.5"
-                  >
-                    <Printer className="w-4 h-4 text-[var(--muted)] shrink-0" />
-                    <span className="truncate max-w-full leading-tight">Cetak</span>
-                  </Button>
                 </div>
 
-                {/* Baris 2: Satu tombol lebar penuh paling menonjol */}
-                <Button
-                  variant="primary"
-                  fullWidth
-                  id="btn-new-transaction"
-                  onPress={handlePrimaryNewTransaction}
-                  className="min-h-[48px] py-3 px-4 rounded-xl font-extrabold text-sm tracking-wide"
-                >
-                  <PlusCircle className="w-4 h-4 shrink-0" />
-                  <span>Transaksi Baru</span>
-                </Button>
+                {/* Baris 2: Cetak (1/3) + Transaksi Baru (2/3) sejajar rapi */}
+                <div className="grid grid-cols-3 gap-2 w-full">
+                  <Button
+                    fullWidth
+                    variant="outline"
+                    onPress={handlePrint}
+                    className="h-12 min-h-[48px] px-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)] font-bold text-xs gap-1.5"
+                  >
+                    <Printer className="w-4 h-4 m-0 text-[var(--muted)] shrink-0" />
+                    <span>Cetak</span>
+                  </Button>
+
+                  <Button
+                    variant="primary"
+                    fullWidth
+                    id="btn-new-transaction"
+                    onPress={handlePrimaryNewTransaction}
+                    className="col-span-2 h-12 min-h-[48px] px-4 rounded-xl border border-transparent font-extrabold text-sm tracking-wide gap-2"
+                  >
+                    <PlusCircle className="w-4 h-4 m-0 shrink-0" />
+                    <span>Transaksi Baru</span>
+                  </Button>
+                </div>
               </Modal.Footer>
             </Modal.Dialog>
           </Modal.Container>
@@ -905,29 +921,56 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               className="relative p-0 gap-0 w-full bg-[var(--overlay)] text-[var(--overlay-foreground)] rounded-t-3xl sm:rounded-2xl border-t sm:border border-[var(--border)] shadow-2xl max-h-[92dvh] overflow-hidden"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <Modal.Heading className="text-sm font-extrabold text-[var(--foreground)]">
                   Opsi Struk Lainnya
                 </Modal.Heading>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setShowMoreMenu(false)}
                   aria-label="Tutup opsi lainnya"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               <Modal.Body className="!mt-0 p-4 space-y-2.5 pb-safe">
+                {!isVoided && onEditReceipt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      onEditReceipt(receipt);
+                    }}
+                    className="w-full min-h-[56px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-left transition-colors active:scale-[0.98] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 flex items-center justify-center shrink-0">
+                      <Edit3 className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-bold text-[var(--foreground)]">Koreksi / Edit Nota</p>
+                      <p className="text-[11px] text-[var(--muted)] truncate">
+                        Ubah metode bayar, nama pelanggan &amp; ongkir
+                      </p>
+                    </div>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
                     setShowMoreMenu(false);
                     handleShareWA();
                   }}
-                  className="w-full min-h-[48px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-left transition-colors active:scale-[0.98] cursor-pointer"
+                  className="w-full min-h-[56px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-left transition-colors active:scale-[0.98] cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[var(--success-soft)] text-emerald-600 dark:text-[var(--success)] border border-[var(--success)]/35 flex items-center justify-center shrink-0">
                     <MessageSquare className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="text-xs sm:text-sm font-bold text-[var(--foreground)]">Kirim WA Teks (wa.me)</p>
                     <p className="text-[11px] text-[var(--muted)] truncate">
                       Kirim format teks rincian nota ke WhatsApp
@@ -940,12 +983,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   id="download-receipt-png-button"
                   onClick={handleManualDownloadImage}
                   disabled={isPreparingPng}
-                  className="w-full min-h-[48px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-left transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                  className="w-full min-h-[56px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-left transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 flex items-center justify-center shrink-0">
                     <Download className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="text-xs sm:text-sm font-bold text-[var(--foreground)]">Simpan / Unduh Gambar</p>
                     <p className="text-[11px] text-[var(--muted)] truncate">
                       {isIosDevice()
@@ -963,32 +1006,48 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       Tindakan Berbahaya
                     </p>
                     {!isVoided && onVoidTransaction && (
-                      <Button
-                        variant="danger-soft"
-                        fullWidth
-                        onPress={() => {
+                      <button
+                        type="button"
+                        onClick={() => {
                           setShowMoreMenu(false);
                           setShowVoidConfirm(true);
                         }}
-                        className="min-h-[48px] justify-start p-3.5 rounded-2xl border border-[var(--danger)]/25 font-bold text-xs"
+                        className="w-full min-h-[56px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] hover:brightness-95 text-left transition-all active:scale-[0.98] cursor-pointer"
                       >
-                        <Ban className="w-4 h-4 shrink-0" />
-                        <span>Void Nota & Hapus di Google Sheets</span>
-                      </Button>
+                        <div className="w-9 h-9 rounded-xl bg-[var(--danger)]/15 text-[var(--danger)] border border-[var(--danger)]/25 flex items-center justify-center shrink-0">
+                          <Ban className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--danger)]">
+                            Void Nota &amp; Hapus di Google Sheets
+                          </p>
+                          <p className="text-[11px] text-[var(--danger)]/80 truncate">
+                            Batalkan nota, kembalikan stok &amp; hapus baris spreadsheet
+                          </p>
+                        </div>
+                      </button>
                     )}
                     {isVoided && onDeleteTransaction && (
-                      <Button
-                        variant="danger-soft"
-                        fullWidth
-                        onPress={() => {
+                      <button
+                        type="button"
+                        onClick={() => {
                           setShowMoreMenu(false);
                           setShowDeleteConfirm(true);
                         }}
-                        className="min-h-[48px] justify-start p-3.5 rounded-2xl border border-[var(--danger)]/25 font-bold text-xs"
+                        className="w-full min-h-[56px] flex items-center gap-3 p-3.5 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] hover:brightness-95 text-left transition-all active:scale-[0.98] cursor-pointer"
                       >
-                        <Trash2 className="w-4 h-4 shrink-0" />
-                        <span>Hapus Permanen Nota VOID</span>
-                      </Button>
+                        <div className="w-9 h-9 rounded-xl bg-[var(--danger)]/15 text-[var(--danger)] border border-[var(--danger)]/25 flex items-center justify-center shrink-0">
+                          <Trash2 className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--danger)]">
+                            Hapus Permanen Nota VOID
+                          </p>
+                          <p className="text-[11px] text-[var(--danger)]/80 truncate">
+                            Hapus nota dibatalkan dari riwayat &amp; Google Sheets
+                          </p>
+                        </div>
+                      </button>
                     )}
                   </div>
                 )}
@@ -1012,8 +1071,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               className="relative p-0 gap-0 w-full bg-[var(--overlay)] text-[var(--overlay-foreground)] rounded-t-3xl sm:rounded-2xl border-t sm:border border-[var(--border)] shadow-2xl max-h-[92dvh] overflow-hidden"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
-                <div className="min-w-0">
+              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
                   <Modal.Heading className="text-sm font-extrabold text-[var(--foreground)]">
                     Salin / Simpan Gambar Struk
                   </Modal.Heading>
@@ -1021,10 +1080,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     Tekan lama gambar, lalu pilih Salin atau Simpan ke Foto
                   </p>
                 </div>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setShowLongPressSheet(false)}
                   aria-label="Tutup pratinjau gambar"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               <Modal.Body className="!mt-0 flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 bg-[var(--background)] flex flex-col items-center gap-3">
@@ -1037,26 +1102,28 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 )}
               </Modal.Body>
 
-              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface)] pb-safe flex items-center gap-2 shrink-0">
-                <Button
-                  variant="outline"
-                  fullWidth
-                  onPress={() => setShowLongPressSheet(false)}
-                  className="flex-1 min-h-[44px] rounded-xl font-bold text-xs bg-[var(--surface-secondary)]"
-                >
-                  Tutup
-                </Button>
-                {!isIosDevice() && (
+              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface)] pb-safe shrink-0">
+                <div className={`grid gap-2 w-full ${!isIosDevice() ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <Button
-                    variant="primary"
+                    variant="outline"
                     fullWidth
-                    onPress={handleManualDownloadImage}
-                    className="flex-1 min-h-[44px] rounded-xl font-bold text-xs"
+                    onPress={() => setShowLongPressSheet(false)}
+                    className="h-11 min-h-[44px] rounded-xl font-bold text-xs bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)]"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh PNG</span>
+                    Tutup
                   </Button>
-                )}
+                  {!isIosDevice() && (
+                    <Button
+                      variant="primary"
+                      fullWidth
+                      onPress={handleManualDownloadImage}
+                      className="h-11 min-h-[44px] rounded-xl border border-transparent font-bold text-xs gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 m-0 shrink-0" />
+                      <span>Unduh PNG</span>
+                    </Button>
+                  )}
+                </div>
               </Modal.Footer>
             </Modal.Dialog>
           </Modal.Container>
@@ -1077,13 +1144,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               className="relative p-0 gap-0 w-full bg-[var(--overlay)] text-[var(--overlay-foreground)] rounded-t-3xl sm:rounded-2xl border-t sm:border border-[var(--danger)]/40 shadow-2xl max-h-[92dvh] overflow-hidden"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] flex-row items-center gap-2 shrink-0 pr-12">
-                <Modal.Icon className="w-8 h-8 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)]">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                </Modal.Icon>
-                <Modal.Heading className="font-extrabold text-sm text-[var(--foreground)]">
-                  Konfirmasi VOID & Hapus
-                </Modal.Heading>
+              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] flex-row items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Modal.Icon className="w-8 h-8 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  </Modal.Icon>
+                  <Modal.Heading className="font-extrabold text-sm text-[var(--foreground)] truncate">
+                    Konfirmasi VOID &amp; Hapus
+                  </Modal.Heading>
+                </div>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setShowVoidConfirm(false)}
+                  aria-label="Tutup konfirmasi void"
+                  className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               <Modal.Body className="!mt-0 p-4 space-y-3 overflow-y-auto overscroll-contain">
@@ -1091,7 +1170,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   Struk <strong className="text-[var(--foreground)]">#{receipt.id}</strong> akan
                   dibatalkan, stok barang dikembalikan, dan seluruh barisnya di{' '}
                   <strong className="text-[var(--foreground)]">
-                    Google Sheets (LOG_PENJUALAN & LAIN-LAIN)
+                    Google Sheets (LOG_PENJUALAN &amp; LAIN-LAIN)
                   </strong>{' '}
                   akan dihapus permanen.
                 </p>
@@ -1115,23 +1194,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
               </Modal.Body>
 
-              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface-secondary)] pb-safe flex items-center gap-2 shrink-0">
-                <Button
-                  variant="outline"
-                  fullWidth
-                  onPress={() => setShowVoidConfirm(false)}
-                  className="flex-1 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm bg-[var(--surface)]"
-                >
-                  Batal
-                </Button>
-                <Button
-                  variant="danger"
-                  fullWidth
-                  onPress={handleConfirmVoid}
-                  className="flex-1 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm"
-                >
-                  Hapus & VOID
-                </Button>
+              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface-secondary)] pb-safe shrink-0">
+                <div className="grid grid-cols-2 gap-2 w-full">
+                  <Button
+                    variant="outline"
+                    fullWidth
+                    onPress={() => setShowVoidConfirm(false)}
+                    className="h-12 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground)]"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    variant="danger"
+                    fullWidth
+                    onPress={handleConfirmVoid}
+                    className="h-12 min-h-[48px] rounded-xl border border-transparent font-bold text-xs sm:text-sm"
+                  >
+                    Hapus &amp; VOID
+                  </Button>
+                </div>
               </Modal.Footer>
             </Modal.Dialog>
           </Modal.Container>
@@ -1152,13 +1233,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               className="relative p-0 gap-0 w-full bg-[var(--overlay)] text-[var(--overlay-foreground)] rounded-t-3xl sm:rounded-2xl border-t sm:border border-[var(--danger)]/40 shadow-2xl max-h-[92dvh] overflow-hidden"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] flex-row items-center gap-2 shrink-0 pr-12">
-                <Modal.Icon className="w-8 h-8 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)]">
-                  <Trash2 className="w-4 h-4 shrink-0" />
-                </Modal.Icon>
-                <Modal.Heading className="font-extrabold text-sm text-[var(--foreground)]">
-                  Hapus Struk Permanen
-                </Modal.Heading>
+              <Modal.Header className="px-4 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] flex-row items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Modal.Icon className="w-8 h-8 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                  </Modal.Icon>
+                  <Modal.Heading className="font-extrabold text-sm text-[var(--foreground)] truncate">
+                    Hapus Struk Permanen
+                  </Modal.Heading>
+                </div>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setShowDeleteConfirm(false)}
+                  aria-label="Tutup konfirmasi hapus"
+                  className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               <Modal.Body className="!mt-0 p-4 overflow-y-auto overscroll-contain">
@@ -1168,23 +1261,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </p>
               </Modal.Body>
 
-              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface-secondary)] pb-safe flex items-center gap-2 shrink-0">
-                <Button
-                  variant="outline"
-                  fullWidth
-                  onPress={() => setShowDeleteConfirm(false)}
-                  className="flex-1 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm bg-[var(--surface)]"
-                >
-                  Batal
-                </Button>
-                <Button
-                  variant="danger"
-                  fullWidth
-                  onPress={handleConfirmDelete}
-                  className="flex-1 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm"
-                >
-                  Ya, Hapus
-                </Button>
+              <Modal.Footer className="!mt-0 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface-secondary)] pb-safe shrink-0">
+                <div className="grid grid-cols-2 gap-2 w-full">
+                  <Button
+                    variant="outline"
+                    fullWidth
+                    onPress={() => setShowDeleteConfirm(false)}
+                    className="h-12 min-h-[48px] rounded-xl font-bold text-xs sm:text-sm bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground)]"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    variant="danger"
+                    fullWidth
+                    onPress={handleConfirmDelete}
+                    className="h-12 min-h-[48px] rounded-xl border border-transparent font-bold text-xs sm:text-sm"
+                  >
+                    Ya, Hapus
+                  </Button>
+                </div>
               </Modal.Footer>
             </Modal.Dialog>
           </Modal.Container>

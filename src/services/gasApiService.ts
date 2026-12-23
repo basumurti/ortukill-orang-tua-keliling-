@@ -66,10 +66,60 @@ export class GasApiService {
   private static STORAGE_URL_KEY = 'ortukill_pos_gas_url_v2';
   private static STORAGE_PRIMARY_URL_KEY = 'ortukill_pos_primary_gas_url_v2';
   private static STORAGE_LAST_SYNC = 'ortukill_pos_last_sync_v2';
+  private static CLIENT_ID_STORAGE_KEY = 'ortukill_pos_client_id';
+  private static cachedClientId: string | null = null;
 
   // In-flight request lock & recent processed cache for frontend deduplication
   private static activeInFlightRequests = new Set<string>();
   private static recentProcessedKeys = new Set<string>();
+
+  static getClientId(): string {
+    if (this.cachedClientId) return this.cachedClientId;
+    try {
+      const existing = typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem(this.CLIENT_ID_STORAGE_KEY)
+        : null;
+      if (existing && existing.trim()) {
+        this.cachedClientId = existing.trim();
+        return this.cachedClientId;
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `pos-${crypto.randomUUID()}`
+        : `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    this.cachedClientId = generated;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(this.CLIENT_ID_STORAGE_KEY, generated);
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+    return generated;
+  }
+
+  private static getMutationHeaders(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      'X-Client-Id': this.getClientId(),
+    };
+  }
+
+  static async getSyncVersion(): Promise<{ success: boolean; version?: number; lastEvent?: any }> {
+    try {
+      const res = await fetch('/api/sync/version', { cache: 'no-store' });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // ignore offline/network errors
+    }
+    return { success: false };
+  }
 
   private static trackKeyProcessed(key: string) {
     this.recentProcessedKeys.add(key);
@@ -105,7 +155,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/set-primary-url', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ primaryWebAppUrl: cleanUrl }),
       });
       if (res.ok) {
@@ -187,7 +237,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/configure', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ webAppUrl, setAsPrimary }),
       });
 
@@ -390,11 +440,19 @@ export class GasApiService {
 
   // Push new transaction to Google Sheets
   // PENTING: Untuk penulisan di Google Sheets (LOG_PENJUALAN), wajib menggunakan harga biasa bukan harga jual merah!
-  static async pushTransaction(trx: TransactionReceipt): Promise<{ success: boolean; message?: string }> {
-    const lockKey = `trx_${trx.id}`;
+  static async pushTransaction(trx: TransactionReceipt): Promise<{
+    success: boolean;
+    message?: string;
+    isDuplicateSkipped?: boolean;
+    deduplicated?: boolean;
+    inProgress?: boolean;
+    retryable?: boolean;
+  }> {
+    const trxId = String(trx.id || '').trim() || `TRX-${Date.now()}`;
+    const lockKey = `trx_${trxId}`;
     if (this.activeInFlightRequests.has(lockKey) || this.recentProcessedKeys.has(lockKey)) {
-      console.warn(`[GasApiService Deduplication] Request untuk transaksi ${trx.id} diabaikan karena sedang/sudah dikirim.`);
-      return { success: true, message: 'Transaksi sedang/sudah dikirim (Deduplicated).' };
+      console.warn(`[GasApiService Deduplication] Request untuk transaksi ${trxId} diabaikan karena sedang/sudah dikirim.`);
+      return { success: true, isDuplicateSkipped: true, deduplicated: true, message: 'Transaksi sedang/sudah dikirim (Deduplicated).' };
     }
 
     this.activeInFlightRequests.add(lockKey);
@@ -484,23 +542,24 @@ export class GasApiService {
 
       const sheetsPayload = {
         ...trx,
+        id: trxId,
         items: sheetItems,
         discount: hasAnyPromoInItems ? 0 : 0,
         subtotal: sheetSubtotal,
         total: sheetTotal,
         margin: sheetMargin,
-        customerName: trx.isResellerMode 
-          ? `${trx.customerName || 'Reseller'} [Harga Merah]` 
+        customerName: trx.isResellerMode
+          ? `${trx.customerName || 'Reseller'} [Harga Merah]`
           : trx.customerName,
       };
 
       // Sinkronisasi biaya ongkir ke sheet LAIN-LAIN secara otomatis
       if (trx.shippingFee && trx.shippingFee > 0) {
         const customerSuffix = trx.customerName ? ` (${trx.customerName})` : '';
-        const ongkirDescription = `Ongkir Nota ${trx.id}${customerSuffix}`;
-        
+        const ongkirDescription = `Ongkir Nota ${trxId}${customerSuffix}`;
+
         this.pushPengeluaranLain({
-          id: `ONGKIR-${trx.id}`,
+          id: `ONGKIR-${trxId}`,
           date: trx.date,
           description: ongkirDescription,
           unitPrice: trx.shippingFee,
@@ -520,26 +579,30 @@ export class GasApiService {
       try {
         const res = await fetch('/api/gas/transaction', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.getMutationHeaders(),
           body: JSON.stringify(sheetsPayload),
         });
 
+        const data = await res.json().catch(() => null);
         if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
+          if (data?.success || data?.isDuplicateSkipped || data?.deduplicated) {
             this.trackKeyProcessed(lockKey);
             return data;
           }
-          // Jika server backend mengembalikan pesan error eksplisit dari Apps Script
-          if (data && data.message) {
+          if (data) {
             return data;
           }
+        } else if (res.status === 409 || res.status === 400 || data?.inProgress || data?.isDuplicateSkipped || data?.retryable) {
+          if (data?.isDuplicateSkipped || data?.deduplicated) {
+            this.trackKeyProcessed(lockKey);
+          }
+          return data || { success: false, message: 'Permintaan transaksi sudah diproses.' };
         }
       } catch (err) {
         console.warn('Backend proxy /api/gas/transaction failed:', err);
       }
 
-      // 2. Direct fallback to Google Apps Script Web App
+      // 2. Direct fallback to Google Apps Script Web App (hanya jika proxy unreachable/5xx network error, membawa ID yang sama)
       if (webAppUrl) {
         try {
           const direct = await fetch(webAppUrl, {
@@ -549,7 +612,7 @@ export class GasApiService {
           });
           if (direct.ok) {
             const result = await direct.json();
-            if (result.success) {
+            if (result.success || result.isDuplicateSkipped) {
               this.trackKeyProcessed(lockKey);
             }
             return result;
@@ -567,11 +630,25 @@ export class GasApiService {
   }
 
   // Push record barang masuk to LOG_BARANG_MASUK (B4:H)
-  static async pushBarangMasuk(entry: BarangMasukRecord): Promise<{ success: boolean; message?: string; updatedStock?: number; rowNumber?: number }> {
-    const lockKey = `bm_${entry.sku}_${entry.date}_${entry.qty}_${entry.totalCost}`;
+  static async pushBarangMasuk(entry: BarangMasukRecord): Promise<{
+    success: boolean;
+    message?: string;
+    updatedStock?: number;
+    rowNumber?: number;
+    isDuplicateSkipped?: boolean;
+    deduplicated?: boolean;
+    inProgress?: boolean;
+    retryable?: boolean;
+  }> {
+    const entryId = String(entry.id || '').trim() || `BM-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const entryPayload: BarangMasukRecord = {
+      ...entry,
+      id: entryId,
+    };
+    const lockKey = `bm_${entryId}`;
     if (this.activeInFlightRequests.has(lockKey) || this.recentProcessedKeys.has(lockKey)) {
-      console.warn(`[GasApiService Deduplication] Barang masuk ${entry.sku} diabaikan karena sedang/sudah dikirim.`);
-      return { success: true, message: 'Barang masuk sedang/sudah dikirim (Deduplicated).' };
+      console.warn(`[GasApiService Deduplication] Barang masuk ${entryPayload.sku} (${entryId}) diabaikan karena sedang/sudah dikirim.`);
+      return { success: true, isDuplicateSkipped: true, deduplicated: true, message: 'Barang masuk sedang/sudah dikirim (Deduplicated).' };
     }
 
     this.activeInFlightRequests.add(lockKey);
@@ -583,32 +660,40 @@ export class GasApiService {
       try {
         const res = await fetch('/api/gas/barang-masuk', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(entry),
+          headers: this.getMutationHeaders(),
+          body: JSON.stringify(entryPayload),
         });
 
+        const data = await res.json().catch(() => null);
         if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
+          if (data?.success || data?.isDuplicateSkipped || data?.deduplicated) {
             this.trackKeyProcessed(lockKey);
             return data;
           }
+          if (data) {
+            return data;
+          }
+        } else if (res.status === 409 || res.status === 400 || data?.inProgress || data?.isDuplicateSkipped || data?.retryable) {
+          if (data?.isDuplicateSkipped || data?.deduplicated) {
+            this.trackKeyProcessed(lockKey);
+          }
+          return data || { success: false, message: 'Permintaan barang masuk sudah diproses.' };
         }
       } catch (err) {
         console.warn('Backend proxy /api/gas/barang-masuk error:', err);
       }
 
-      // 2. Direct fallback to Google Apps Script Web App
+      // 2. Direct fallback to Google Apps Script Web App (membawa entryId yang sama)
       if (webAppUrl) {
         try {
           const direct = await fetch(webAppUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'recordBarangMasuk', entry }),
+            body: JSON.stringify({ action: 'recordBarangMasuk', entry: entryPayload }),
           });
           if (direct.ok) {
             const data = await direct.json();
-            if (data.success) this.trackKeyProcessed(lockKey);
+            if (data.success || data.isDuplicateSkipped) this.trackKeyProcessed(lockKey);
             return data;
           }
         } catch (err: any) {
@@ -638,13 +723,22 @@ export class GasApiService {
     cashier?: string;
     isExpense?: boolean;
     isIncome?: boolean;
-  }): Promise<{ success: boolean; message?: string; rowNumber?: number; entry?: FinanceRecord }> {
-    const entryId = entry.id || `fin_${entry.date || ''}_${entry.description}_${entry.amount}`;
+  }): Promise<{
+    success: boolean;
+    message?: string;
+    rowNumber?: number;
+    entry?: FinanceRecord;
+    isDuplicateSkipped?: boolean;
+    deduplicated?: boolean;
+    inProgress?: boolean;
+    retryable?: boolean;
+  }> {
+    const entryId = String(entry.id || '').trim() || `FIN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const lockKey = `fin_${entryId}`;
 
     if (this.activeInFlightRequests.has(lockKey) || this.recentProcessedKeys.has(lockKey)) {
       console.warn(`[GasApiService Deduplication] Finance record ${entryId} diabaikan karena sedang/sudah dikirim.`);
-      return { success: true, message: 'Catatan keuangan sedang/sudah dikirim (Deduplicated).' };
+      return { success: true, isDuplicateSkipped: true, deduplicated: true, message: 'Catatan keuangan sedang/sudah dikirim (Deduplicated).' };
     }
 
     this.activeInFlightRequests.add(lockKey);
@@ -655,6 +749,7 @@ export class GasApiService {
       const isIncome = entry.type === 'INCOME' || entry.isIncome === true || entry.description.toUpperCase().includes('ONGKIR');
       const enrichedEntry = {
         ...entry,
+        id: entryId,
         type: isIncome ? 'INCOME' : 'EXPENSE',
         isIncome,
         isExpense: !isIncome,
@@ -664,22 +759,30 @@ export class GasApiService {
       try {
         const res = await fetch('/api/gas/pengeluaran-lain', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.getMutationHeaders(),
           body: JSON.stringify(enrichedEntry),
         });
 
+        const data = await res.json().catch(() => null);
         if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
+          if (data?.success || data?.isDuplicateSkipped || data?.deduplicated) {
             this.trackKeyProcessed(lockKey);
             return data;
           }
+          if (data) {
+            return data;
+          }
+        } else if (res.status === 409 || res.status === 400 || data?.inProgress || data?.isDuplicateSkipped || data?.retryable) {
+          if (data?.isDuplicateSkipped || data?.deduplicated) {
+            this.trackKeyProcessed(lockKey);
+          }
+          return data || { success: false, message: 'Permintaan catatan keuangan sudah diproses.' };
         }
       } catch (err) {
         console.warn('Backend proxy /api/gas/pengeluaran-lain error:', err);
       }
 
-      // 2. Direct fallback to Google Apps Script Web App
+      // 2. Direct fallback to Google Apps Script Web App (membawa entryId yang sama)
       if (webAppUrl) {
         try {
           const direct = await fetch(webAppUrl, {
@@ -689,7 +792,7 @@ export class GasApiService {
           });
           if (direct.ok) {
             const data = await direct.json();
-            if (data.success) this.trackKeyProcessed(lockKey);
+            if (data.success || data.isDuplicateSkipped) this.trackKeyProcessed(lockKey);
             return data;
           }
         } catch (err: any) {
@@ -711,7 +814,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/clean-duplicates', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
       });
       if (res.ok) return await res.json();
     } catch {
@@ -782,7 +885,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/pengeluaran-lain/delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ rowNumber }),
       });
       if (res.ok) {
@@ -819,7 +922,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/update-stock', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ sku, delta, reason }),
       });
       if (res.ok) return await res.json();
@@ -857,16 +960,15 @@ export class GasApiService {
       try {
         const res = await fetch('/api/gas/add-product', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.getMutationHeaders(),
           body: JSON.stringify(product),
         });
         if (res.ok) {
           const data = await res.json();
           if (data.success) {
             this.trackKeyProcessed(lockKey);
-            return data;
           }
-          if (data && data.message) return data;
+          return data;
         }
       } catch (err) {
         console.warn('Backend proxy /api/gas/add-product failed:', err);
@@ -908,13 +1010,11 @@ export class GasApiService {
       try {
         const res = await fetch('/api/gas/update-product', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.getMutationHeaders(),
           body: JSON.stringify(product),
         });
         if (res.ok) {
-          const data = await res.json();
-          if (data.success) return data;
-          if (data && data.message) return data;
+          return await res.json();
         }
       } catch (err) {
         console.warn('Backend proxy /api/gas/update-product failed:', err);
@@ -990,7 +1090,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/void', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ transactionId, reason: reason || 'Dibatalkan oleh kasir' }),
       });
       if (res.ok) {
@@ -1048,7 +1148,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/delete-transaction', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ transactionId, reason: reason || 'Dihapus permanen oleh kasir' }),
       });
       if (res.ok) {
@@ -1073,7 +1173,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/void', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ transactionId, reason: reason || 'Dihapus permanen oleh kasir' }),
       });
       if (res.ok) {
@@ -1193,7 +1293,7 @@ export class GasApiService {
     try {
       const res = await fetch('/api/gas/fill-categories', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getMutationHeaders(),
         body: JSON.stringify({ webAppUrl }),
       });
       if (res.ok) {

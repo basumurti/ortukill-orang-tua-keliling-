@@ -1154,7 +1154,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
 
           {/* Toggle Metrik: Qty | Omzet | Cuan */}
-          <div className="flex items-center bg-[var(--surface-secondary)] p-1 rounded-full border border-[var(--border)] self-start sm:self-auto gap-1">
+          <div className="flex items-center bg-[var(--surface-secondary)] p-1 rounded-xl border border-[var(--border)] self-start sm:self-auto gap-1">
             {(['QTY', 'OMZET', 'CUAN'] as const).map((metric) => {
               const isSelected = productRankingMetric === metric;
               const label = metric === 'QTY' ? 'Qty' : metric === 'OMZET' ? 'Omzet' : 'Cuan';
@@ -1165,14 +1165,14 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   size="sm"
                   variant="ghost"
                   onPress={() => setProductRankingMetric(metric)}
-                  className={`relative px-3.5 rounded-full text-xs font-bold min-h-[38px] ${
+                  className={`relative px-3.5 rounded-lg text-xs font-bold min-h-[40px] ${
                     isSelected ? 'text-[var(--accent-foreground)]' : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
                   {isSelected && (
                     <AnimatedTabPill
                       layoutId="analytics-ranking-pill"
-                      className="absolute inset-0 rounded-full bg-[var(--accent)] pointer-events-none"
+                      className="absolute inset-0 rounded-lg bg-[var(--accent)] pointer-events-none"
                     />
                   )}
                   <span className="relative z-10">{label}</span>

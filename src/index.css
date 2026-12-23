@@ -55,9 +55,9 @@
   --warning: oklch(78.19% 0.1648 82.45);
   --warning-foreground: oklch(21.03% 0.0059 82.45);
 
-  /* Border Radius */
-  --radius: 0.75rem;
-  --field-radius: 1rem;
+  /* Border Radius (8px base so rounded-xl = 12px, rounded-2xl = 16px, rounded-3xl = 24px) */
+  --radius: 0.5rem;
+  --field-radius: 0.75rem;
 
   /* Liquid Glass Floating Chrome Tokens (Light Mode) */
   --glass-bg: oklch(99.5% 0.005 338.18 / 0.82);

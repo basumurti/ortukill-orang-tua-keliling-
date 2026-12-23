@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { Header, SyncHealthStatus } from './components/Header';
 import { PosRegisterView } from './components/PosRegisterView';
+import { ImportedOrderPayload } from './components/PasteOrderModal';
+import { EditReceiptModal, EditReceiptPatch } from './components/EditReceiptModal';
 import { BottomNavigation } from './components/BottomNavigation';
+import { AppConfirmDialog } from './components/AppConfirmDialog';
 import { ChunkErrorBoundary, ViewLoadingFallback, ModalLoadingFallback } from './components/ChunkErrorBoundary';
 import {
   AppMotionProvider,
@@ -22,8 +25,44 @@ import {
   LastUpdateInfo
 } from './types';
 import { StorageService, formatRupiah } from './services/storageService';
+import { CustomerBookService, CustomerSummary } from './services/customerBookService';
 import { GasApiService } from './services/gasApiService';
-import { CheckCircle2, AlertCircle, Info, Sparkles, WifiOff, RefreshCw, X } from 'lucide-react';
+import { OfflineQueueService } from './services/offlineQueueService';
+import { CheckCircle2, AlertCircle, Info, WifiOff, RefreshCw, X, CloudUpload } from 'lucide-react';
+
+function getTransactionTimestampMs(trx: TransactionReceipt): number | null {
+  if (typeof trx.createdAt === 'number' && Number.isFinite(trx.createdAt) && trx.createdAt > 0) {
+    return trx.createdAt;
+  }
+  const rawDateStr =
+    String(trx.transactionDate || '').trim() ||
+    [trx.date, trx.websiteTime].filter(Boolean).join(' ').trim();
+  if (!rawDateStr) return null;
+
+  const match = rawDateStr.match(
+    /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?/
+  );
+  if (match) {
+    const day = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const year = Number(match[3]);
+    const hour = Number(match[4] || 0);
+    const min = Number(match[5] || 0);
+    const sec = Number(match[6] || 0);
+    const parsed = new Date(year, month, day, hour, min, sec).getTime();
+    if (!isNaN(parsed)) return parsed;
+  }
+
+  const fallback = new Date(rawDateStr).getTime();
+  return isNaN(fallback) ? null : fallback;
+}
+
+function buildCartItemsSignature(items: Array<{ sku?: string; name?: string; qty: number }>): string {
+  return items
+    .map((it) => `${String(it.sku || it.name || '').trim().toUpperCase()}::${Number(it.qty) || 0}`)
+    .sort()
+    .join('|');
+}
 
 function createLazyComponent<P extends object>(
   loader: () => Promise<{ default: React.ComponentType<P> }>
@@ -57,11 +96,11 @@ const LazyGasIntegrationView = createLazyComponent(() =>
 const LazyFinanceManagementView = createLazyComponent(() =>
   import('./components/FinanceManagementView').then((m) => ({ default: m.FinanceManagementView }))
 );
+const LazyOrderDeliveryView = createLazyComponent(() =>
+  import('./components/OrderDeliveryView').then((m) => ({ default: m.OrderDeliveryView }))
+);
 const LazyReceiptModal = createLazyComponent(() =>
   import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
-);
-const LazyAiCopilotModal = createLazyComponent(() =>
-  import('./components/AiCopilotModal').then((m) => ({ default: m.AiCopilotModal }))
 );
 
 export default function App() {
@@ -99,7 +138,7 @@ export default function App() {
   }, [isDarkMode]);
 
   // Navigation
-  const [activeTab, setActiveTab] = useState<'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance'>('pos');
+  const [activeTab, setActiveTab] = useState<'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance' | 'delivery'>('pos');
 
   // Brand config
   const [brand] = useState<BrandConfig>(StorageService.getBrandConfig());
@@ -146,39 +185,8 @@ export default function App() {
 
   // Receipt Modal
   const [activeReceipt, setActiveReceipt] = useState<TransactionReceipt | null>(null);
+  const [editingReceipt, setEditingReceipt] = useState<TransactionReceipt | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
-
-  // AI Copilot Modal
-  const [isAiCopilotOpen, setIsAiCopilotOpen] = useState(false);
-
-  // Handle actions executed by AI Copilot (Add stock, create receipt, expense, void)
-  const handleExecuteAiAction = (action: { type: string; payload: any; result: any }) => {
-    if (action.type === 'CREATE_SALE_RECEIPT' && action.payload?.receipt) {
-      const receipt = action.payload.receipt;
-      StorageService.saveTransaction(receipt);
-      refreshAllData();
-      setActiveReceipt(receipt);
-      setIsReceiptOpen(true);
-      showToast(`✓ Struk #${receipt.id} dibuat oleh AI Copilot!`, 'success');
-    } else if (action.type === 'ADD_STOCK' && action.payload) {
-      const p = action.payload;
-      const prods = StorageService.getProducts();
-      const target = prods.find((prod) => prod.id === p.productId || prod.sku === p.sku);
-      if (target) {
-        target.stock = p.newStock;
-        target.totalAsset = target.stock * (target.cost || 0);
-        StorageService.saveProducts(prods, 'POS', `Restock AI: ${p.name} (+${p.addedQty})`);
-      }
-      refreshAllData();
-      showToast(`✓ Stok ${p.name} ditambah +${p.addedQty} botol!`, 'success');
-    } else if (action.type === 'RECORD_EXPENSE' && action.payload?.record) {
-      StorageService.saveFinanceRecord(action.payload.record);
-      refreshAllData();
-      showToast(`✓ Pengeluaran "${action.payload.record.description}" dicatat!`, 'success');
-    } else if (action.type === 'VOID_RECEIPT' && action.payload?.transactionId) {
-      handleVoidTransaction(action.payload.transactionId, action.payload.reason || 'Dibatalkan AI Copilot');
-    }
-  };
   const [isConnectedGas, setIsConnectedGas] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -193,9 +201,23 @@ export default function App() {
     action?: { label: string; onAction: () => void };
   } | null>(null);
   const [chunkRetryNonce, setChunkRetryNonce] = useState(0);
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => OfflineQueueService.getQueue().length);
+  const [isFlushingOfflineQueue, setIsFlushingOfflineQueue] = useState<boolean>(false);
+  const [duplicateConfirmDialog, setDuplicateConfirmDialog] = useState<{
+    isOpen: boolean;
+    matchedTrx: TransactionReceipt | null;
+  }>({ isOpen: false, matchedTrx: null });
 
   const initialSyncPromiseRef = useRef<Promise<void> | null>(null);
   const initialSyncSettledRef = useRef<boolean>(false);
+  const offlineFlushInFlightRef = useRef<boolean>(false);
+  const myClientIdRef = useRef<string>(GasApiService.getClientId());
+  const lastKnownVersionRef = useRef<number>(0);
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
+  const pendingVersionAfterSyncRef = useRef<number>(0);
+  const sseDebounceTimerRef = useRef<number | null>(null);
+  const lastVersionCheckAtRef = useRef<number>(0);
+  const duplicateConfirmResolverRef = useRef<((proceed: boolean) => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef<number>(0);
   const isRedPriceModeRef = useRef<boolean>(isRedPriceMode);
@@ -212,6 +234,12 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
+  }, []);
+
+  useEffect(() => {
+    const syncCount = () => setOfflineQueueCount(OfflineQueueService.getQueue().length);
+    syncCount();
+    return OfflineQueueService.subscribe(syncCount);
   }, []);
 
   const showToast = useCallback(
@@ -281,7 +309,7 @@ export default function App() {
   };
 
   // Load state from StorageService
-  const refreshAllData = () => {
+  const refreshAllData = useCallback(() => {
     StorageService.purgeAllVoidedTransactions();
     const prods = StorageService.getProducts();
     const allTrx = StorageService.getTransactions();
@@ -303,10 +331,89 @@ export default function App() {
     setSalesTarget(target);
     setLastUpdateInfo(updateInfo);
     syncCartWithProducts(prods, isRedPriceModeRef.current);
-  };
+  }, []);
 
-  // Live Sync with Google Sheets
-  const handleSyncSpreadsheet = async (silent = false) => {
+  // Kirim ulang antrian transaksi offline secara berurutan (FIFO + idempotent di server & GAS)
+  const flushOfflineQueue = useCallback(async (manual = false): Promise<void> => {
+    if (offlineFlushInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (manual) {
+        showToast('Perangkat masih offline. Transaksi akan otomatis dikirim saat sinyal kembali.', 'info');
+      }
+      return;
+    }
+
+    const queue = OfflineQueueService.getQueue();
+    if (queue.length === 0) {
+      setOfflineQueueCount(0);
+      return;
+    }
+
+    offlineFlushInFlightRef.current = true;
+    setIsFlushingOfflineQueue(true);
+
+    let sentCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (const item of queue) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        OfflineQueueService.markStatus(item.id, 'SYNCING', item.lastError, true);
+        try {
+          const res = await GasApiService.pushTransaction(item.receipt);
+          if (res?.success) {
+            OfflineQueueService.remove(item.id);
+            sentCount += 1;
+          } else {
+            OfflineQueueService.markStatus(item.id, 'FAILED', res?.message || 'Gagal kirim ke Sheets');
+            failedCount += 1;
+          }
+        } catch (err: any) {
+          OfflineQueueService.markStatus(item.id, 'FAILED', err?.message || 'Koneksi terputus');
+          failedCount += 1;
+        }
+      }
+
+      const remaining = OfflineQueueService.getQueue().length;
+      setOfflineQueueCount(remaining);
+      if (sentCount > 0) {
+        refreshAllData();
+        showToast(
+          remaining === 0
+            ? `✓ ${sentCount} transaksi offline berhasil terkirim ke Google Sheets!`
+            : `✓ ${sentCount} terkirim, ${remaining} transaksi masih menunggu dikirim ulang.`,
+          'success',
+          5000
+        );
+      } else if (manual && failedCount > 0) {
+        showToast(`⚠️ ${failedCount} transaksi offline masih gagal dikirim. Coba lagi sebentar.`, 'error');
+      }
+    } finally {
+      offlineFlushInFlightRef.current = false;
+      setIsFlushingOfflineQueue(false);
+    }
+  }, [refreshAllData, showToast]);
+
+  useEffect(() => {
+    if (isOnline && offlineQueueCount > 0) {
+      const timer = window.setTimeout(() => {
+        void flushOfflineQueue(false);
+      }, 1500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOnline, offlineQueueCount, flushOfflineQueue]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine && OfflineQueueService.getQueue().length > 0) {
+        void flushOfflineQueue(false);
+      }
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [flushOfflineQueue]);
+
+  // Live Sync with Google Sheets (Dilindungi anti-overlap lock)
+  const handleSyncSpreadsheet = useCallback(async (silent = false): Promise<void> => {
     const url = GasApiService.getSavedWebAppUrl();
     if (!url) {
       if (!silent) {
@@ -316,36 +423,65 @@ export default function App() {
       return;
     }
 
-    setIsSyncing(true);
-    setSyncError(null);
-    try {
-      const res = await GasApiService.fetchAndSyncAll();
-      if (res.success) {
-        setIsConnectedGas(true);
-        setSyncError(null);
-        const timeStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        setLastSynced(timeStr);
-        refreshAllData();
-        if (!silent) {
-          const pCount = res.products?.length || 0;
-          const tCount = res.todayTransactions?.length || 0;
-          showToast(`Berhasil sinkron! Memuat ${pCount} produk & ${tCount} transaksi hari ini dari Spreadsheet.`, 'success');
-        }
-      } else {
-        setSyncError(res.message || 'Gagal tersambung ke Google Spreadsheet.');
-        if (!silent) {
-          showToast(res.message || 'Gagal tersambung ke Google Spreadsheet.', 'error');
-        }
-      }
-    } catch (err: any) {
-      setSyncError(err?.message || 'Koneksi Google Sheets gagal.');
-      if (!silent) {
-        showToast('Koneksi Google Sheets gagal: ' + err.message, 'error');
-      }
-    } finally {
-      setIsSyncing(false);
+    if (syncInFlightRef.current) {
+      return syncInFlightRef.current;
     }
-  };
+
+    const syncTask = (async () => {
+      setIsSyncing(true);
+      setSyncError(null);
+      try {
+        const preSyncVersionInfo = await GasApiService.getSyncVersion();
+        const res = await GasApiService.fetchAndSyncAll();
+        if (res.success) {
+          if (preSyncVersionInfo.success && typeof preSyncVersionInfo.version === 'number') {
+            lastKnownVersionRef.current = Math.max(lastKnownVersionRef.current, preSyncVersionInfo.version);
+          }
+          setIsConnectedGas(true);
+          setSyncError(null);
+          const timeStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+          setLastSynced(timeStr);
+          refreshAllData();
+          if (!silent) {
+            const pCount = res.products?.length || 0;
+            const tCount = res.todayTransactions?.length || 0;
+            showToast(`Berhasil sinkron! Memuat ${pCount} produk & ${tCount} transaksi hari ini dari Spreadsheet.`, 'success');
+          }
+        } else {
+          setSyncError(res.message || 'Gagal tersambung ke Google Spreadsheet.');
+          if (!silent) {
+            showToast(res.message || 'Gagal tersambung ke Google Spreadsheet.', 'error');
+          }
+        }
+      } catch (err: any) {
+        setSyncError(err?.message || 'Koneksi Google Sheets gagal.');
+        if (!silent) {
+          showToast('Koneksi Google Sheets gagal: ' + err.message, 'error');
+        }
+      } finally {
+        setIsSyncing(false);
+        syncInFlightRef.current = null;
+
+        if (pendingVersionAfterSyncRef.current > lastKnownVersionRef.current) {
+          if (sseDebounceTimerRef.current !== null) {
+            window.clearTimeout(sseDebounceTimerRef.current);
+          }
+          sseDebounceTimerRef.current = window.setTimeout(() => {
+            sseDebounceTimerRef.current = null;
+            if (typeof navigator === 'undefined' || navigator.onLine) {
+              void handleSyncSpreadsheetRef.current(true);
+            }
+          }, 1500);
+        }
+      }
+    })();
+
+    syncInFlightRef.current = syncTask;
+    return syncTask;
+  }, [refreshAllData, showToast]);
+
+  const handleSyncSpreadsheetRef = useRef(handleSyncSpreadsheet);
+  handleSyncSpreadsheetRef.current = handleSyncSpreadsheet;
 
   const runInitialSync = (): Promise<void> => {
     if (initialSyncPromiseRef.current) return initialSyncPromiseRef.current;
@@ -358,7 +494,7 @@ export default function App() {
       const saved = GasApiService.getSavedWebAppUrl();
       if (saved) {
         setIsConnectedGas(true);
-        await handleSyncSpreadsheet(true);
+        await handleSyncSpreadsheetRef.current(true);
       }
     })().finally(() => {
       initialSyncSettledRef.current = true;
@@ -404,6 +540,178 @@ export default function App() {
       if (idleTimer !== undefined) window.clearTimeout(idleTimer);
       if (idleCallbackId !== undefined && typeof (window as any).cancelIdleCallback === 'function') {
         (window as any).cancelIdleCallback(idleCallbackId);
+      }
+    };
+  }, [refreshAllData]);
+
+  // Real-Time Multi-Device Sync: SSE (/api/sync/stream) + Visibility/Focus Check + 30s Fallback Polling
+  useEffect(() => {
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectDelay = 2000;
+
+    const scheduleDebouncedSync = (delayMs = 1500) => {
+      if (sseDebounceTimerRef.current !== null) {
+        window.clearTimeout(sseDebounceTimerRef.current);
+      }
+      sseDebounceTimerRef.current = window.setTimeout(() => {
+        sseDebounceTimerRef.current = null;
+        if (cancelled) return;
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        void handleSyncSpreadsheetRef.current(true);
+      }, delayMs);
+    };
+
+    const checkServerVersionAndSync = async (force = false) => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      const now = Date.now();
+      if (!force && now - lastVersionCheckAtRef.current < 1500) return;
+      lastVersionCheckAtRef.current = now;
+
+      const info = await GasApiService.getSyncVersion();
+      if (cancelled || !info.success || typeof info.version !== 'number') return;
+
+      if (lastKnownVersionRef.current === 0) {
+        lastKnownVersionRef.current = info.version;
+        return;
+      }
+
+      if (info.version > lastKnownVersionRef.current) {
+        if (info.lastEvent?.sourceClientId && info.lastEvent.sourceClientId === myClientIdRef.current) {
+          lastKnownVersionRef.current = info.version;
+          return;
+        }
+        pendingVersionAfterSyncRef.current = Math.max(pendingVersionAfterSyncRef.current, info.version);
+        void handleSyncSpreadsheetRef.current(true);
+      }
+    };
+
+    const connectStream = () => {
+      if (cancelled || typeof EventSource === 'undefined') return;
+      if (eventSource) {
+        try {
+          eventSource.close();
+        } catch {
+          // ignore
+        }
+      }
+
+      eventSource = new EventSource('/api/sync/stream');
+
+      eventSource.onopen = () => {
+        reconnectDelay = 2000;
+      };
+
+      eventSource.addEventListener('sync-init', (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data || '{}');
+          if (typeof payload?.version === 'number') {
+            if (lastKnownVersionRef.current === 0) {
+              lastKnownVersionRef.current = payload.version;
+            } else if (payload.version > lastKnownVersionRef.current) {
+              if (payload.lastEvent?.sourceClientId === myClientIdRef.current) {
+                lastKnownVersionRef.current = payload.version;
+              } else {
+                pendingVersionAfterSyncRef.current = Math.max(pendingVersionAfterSyncRef.current, payload.version);
+                scheduleDebouncedSync(1500);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed event
+        }
+      });
+
+      eventSource.addEventListener('data-changed', (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data || '{}');
+          if (typeof payload?.version === 'number' && payload.version > lastKnownVersionRef.current) {
+            if (payload.sourceClientId === myClientIdRef.current) {
+              lastKnownVersionRef.current = payload.version;
+              return;
+            }
+            pendingVersionAfterSyncRef.current = Math.max(pendingVersionAfterSyncRef.current, payload.version);
+            scheduleDebouncedSync(1500);
+          }
+        } catch {
+          // ignore malformed event
+        }
+      });
+
+      eventSource.onerror = () => {
+        if (eventSource) {
+          try {
+            eventSource.close();
+          } catch {
+            // ignore
+          }
+          eventSource = null;
+        }
+        if (cancelled) return;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+        }
+        const waitMs = reconnectDelay;
+        reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connectStream();
+        }, waitMs);
+      };
+    };
+
+    connectStream();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkServerVersionAndSync(false);
+      }
+    };
+
+    const handleWindowFocus = () => {
+      void checkServerVersionAndSync(false);
+    };
+
+    const handleWindowOnline = () => {
+      void checkServerVersionAndSync(true);
+      if (!eventSource && !cancelled) {
+        connectStream();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('online', handleWindowOnline);
+
+    const pollIntervalId = window.setInterval(() => {
+      void checkServerVersionAndSync(true);
+    }, 30000);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('online', handleWindowOnline);
+      window.clearInterval(pollIntervalId);
+      if (sseDebounceTimerRef.current !== null) {
+        window.clearTimeout(sseDebounceTimerRef.current);
+        sseDebounceTimerRef.current = null;
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (eventSource) {
+        try {
+          eventSource.close();
+        } catch {
+          // ignore
+        }
+        eventSource = null;
       }
     };
   }, []);
@@ -651,6 +959,32 @@ export default function App() {
       return;
     }
 
+    // Smart Duplicate Guard: Cek 3 menit terakhir (termasuk transaksi yang masuk dari perangkat lain)
+    const currentSignature = buildCartItemsSignature(checkoutCart);
+    const currentPaymentUpper = String(paymentMethod || '').toUpperCase();
+    const checkNowMs = Date.now();
+    const recentTransactions = StorageService.getTransactions();
+    const duplicateMatch = recentTransactions.find((t) => {
+      if (t.status !== 'COMPLETED') return false;
+      const trxTs = getTransactionTimestampMs(t);
+      if (trxTs === null) return false;
+      const ageMs = checkNowMs - trxTs;
+      if (ageMs < -30000 || ageMs > 3 * 60 * 1000) return false;
+      if (String(t.paymentMethod || '').toUpperCase() !== currentPaymentUpper) return false;
+      if (Math.round(Number(t.total) || 0) !== Math.round(finalTotal)) return false;
+      return buildCartItemsSignature(t.items || []) === currentSignature;
+    });
+
+    if (duplicateMatch) {
+      const shouldProceed = await new Promise<boolean>((resolve) => {
+        duplicateConfirmResolverRef.current = resolve;
+        setDuplicateConfirmDialog({ isOpen: true, matchedTrx: duplicateMatch });
+      });
+      if (!shouldProceed) {
+        return;
+      }
+    }
+
     const now = new Date();
     let dateFormatted = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
     let timeFormatted = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
@@ -739,27 +1073,361 @@ export default function App() {
     // Reset checkout form
     handleClearCart();
 
-    // 3. Asynchronously push to Google Spreadsheet (Produk ke LOG_PENJUALAN, Ongkir ke LAIN-LAIN)
+    // 3. Asynchronously push to Google Spreadsheet (or enqueue automatically when offline / failed)
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      OfflineQueueService.enqueueTransaction(newReceipt, 'Perangkat sedang offline');
+      setOfflineQueueCount(OfflineQueueService.getQueue().length);
+      showToast(`✓ Transaksi ${newReceipt.id} disimpan offline & otomatis dikirim saat sinyal kembali`, 'info', 4500);
+      return;
+    }
+
     GasApiService.pushTransaction(newReceipt)
       .then((res) => {
         if (res.success) {
+          OfflineQueueService.remove(newReceipt.id);
           const ongkirNotice = newReceipt.shippingFee && newReceipt.shippingFee > 0
             ? ' & Ongkir masuk ke sheet LAIN-LAIN'
             : '';
           showToast(`✓ Transaksi ${newReceipt.id} tercatat di LOG_PENJUALAN${ongkirNotice}`, 'success');
-          // Refresh data keuangan agar baris ongkir langsung sinkron di UI
           if (newReceipt.shippingFee && newReceipt.shippingFee > 0) {
             refreshAllData();
           }
         } else {
-          showToast(`⚠️ Transaksi disimpan di kasir, namun gagal ke Sheets: ${res.message || 'Error'}`, 'error');
+          OfflineQueueService.enqueueTransaction(newReceipt, res.message || 'Gagal kirim ke Sheets');
+          setOfflineQueueCount(OfflineQueueService.getQueue().length);
+          showToast(`⏳ ${newReceipt.id} masuk antrian offline & akan dicoba kirim ulang otomatis`, 'info', 5000);
         }
       })
       .catch((err) => {
-        console.warn('Background push to Google Sheets failed:', err);
-        showToast(`⚠️ Transaksi disimpan di kasir, gagal ke Sheets: ${err?.message || 'Error'}`, 'error');
+        console.warn('Background push to Google Sheets failed, queued offline:', err);
+        OfflineQueueService.enqueueTransaction(newReceipt, err?.message || 'Koneksi terputus');
+        setOfflineQueueCount(OfflineQueueService.getQueue().length);
+        showToast(`⏳ ${newReceipt.id} masuk antrian offline & akan dicoba kirim ulang otomatis`, 'info', 5000);
       });
   };
+
+  // Import parsed WhatsApp order into POS cart
+  const handleImportOrderToCart = useCallback(
+    (payload: ImportedOrderPayload) => {
+      const nextCart: CartItem[] = payload.items.map((item) => {
+        const subtotal = item.qty * item.unitPrice;
+        return {
+          productId: item.productId,
+          sku: item.sku,
+          name: item.name,
+          price: item.unitPrice,
+          originalPrice: item.regularPrice,
+          regularPrice: item.regularPrice,
+          redPrice: item.redPrice,
+          cost: item.cost,
+          qty: item.qty,
+          subtotal,
+          total: subtotal,
+          margin: item.qty * (item.unitPrice - item.cost),
+          note: payload.notes,
+          isRedPrice: item.isRedPrice,
+        };
+      });
+      const grossSubtotal = nextCart.reduce((sum, i) => sum + i.subtotal, 0);
+      const nextTotal = Math.max(0, grossSubtotal - (payload.discount || 0) + (payload.shippingFee || 0));
+
+      setCart(nextCart);
+      setCustomerName(payload.customerName || '');
+      setPaymentMethod(payload.paymentMethod);
+      setDiscount(payload.discount || 0);
+      setAppliedPromoCode(payload.discount > 0 ? 'WA-DISKON' : '');
+      setAppliedPromoName(payload.discount > 0 ? 'Diskon Pesanan WA' : '');
+      setShippingFee(payload.shippingFee || 0);
+      setCashReceived(payload.paymentMethod === 'CASH' ? nextTotal : 0);
+
+      // Auto-save delivery address & Google Maps URL to Customer Book
+      const savedCustomer = CustomerBookService.upsertFromOrder({
+        name: payload.customerName,
+        address: payload.address,
+        mapsUrl: payload.mapsUrl,
+        notes: payload.notes,
+      });
+
+      showToast(
+        savedCustomer
+          ? `${nextCart.reduce((s, i) => s + i.qty, 0)} botol masuk keranjang · Alamat & Maps "${savedCustomer.name}" disimpan`
+          : `${nextCart.reduce((s, i) => s + i.qty, 0)} botol dari pesanan WA masuk keranjang`,
+        'success'
+      );
+    },
+    []
+  );
+
+  // Create receipt directly from parsed WhatsApp order (saves locally, opens ReceiptModal, syncs to Sheets/offline queue)
+  const handleCreateOrderReceiptDirect = useCallback(
+    async (payload: ImportedOrderPayload) => {
+      if (!payload.items || payload.items.length === 0) return;
+
+      const checkoutCart: CartItem[] = payload.items.map((item) => {
+        const subtotal = item.qty * item.unitPrice;
+        return {
+          productId: item.productId,
+          sku: item.sku,
+          name: item.name,
+          price: item.unitPrice,
+          originalPrice: item.regularPrice,
+          regularPrice: item.regularPrice,
+          redPrice: item.redPrice,
+          cost: item.cost,
+          qty: item.qty,
+          subtotal,
+          total: subtotal,
+          margin: item.qty * (item.unitPrice - item.cost),
+          isRedPrice: item.isRedPrice,
+        };
+      });
+
+      const grossSubtotal = checkoutCart.reduce((sum, i) => sum + i.subtotal, 0);
+      const combinedDiscount = Math.max(0, payload.discount || 0);
+      const shipping = Math.max(0, payload.shippingFee || 0);
+      const finalTotal = Math.max(0, grossSubtotal - combinedDiscount + shipping);
+      const totalBottleQty = checkoutCart.reduce((sum, i) => sum + i.qty, 0);
+      const totalMargin = checkoutCart.reduce((sum, i) => sum + i.margin, 0) - combinedDiscount;
+
+      // Smart Duplicate Guard (same 3-minute check or identical TRX ID)
+      const currentSignature = buildCartItemsSignature(checkoutCart);
+      const currentPaymentUpper = String(payload.paymentMethod || '').toUpperCase();
+      const checkNowMs = Date.now();
+      const recentTransactions = StorageService.getTransactions();
+      const cleanRequestedId = (payload.trxId || '').trim().toUpperCase();
+      const sameIdExists = cleanRequestedId
+        ? recentTransactions.some(
+            (t) => t.status === 'COMPLETED' && String(t.id || '').trim().toUpperCase() === cleanRequestedId
+          )
+        : false;
+      const duplicateMatch = recentTransactions.find((t) => {
+        if (t.status !== 'COMPLETED') return false;
+        if (cleanRequestedId && String(t.id || '').trim().toUpperCase() === cleanRequestedId) return true;
+        const trxTs = getTransactionTimestampMs(t);
+        if (trxTs === null) return false;
+        const ageMs = checkNowMs - trxTs;
+        if (ageMs < -30000 || ageMs > 3 * 60 * 1000) return false;
+        if (String(t.paymentMethod || '').toUpperCase() !== currentPaymentUpper) return false;
+        if (Math.round(Number(t.total) || 0) !== Math.round(finalTotal)) return false;
+        return buildCartItemsSignature(t.items || []) === currentSignature;
+      });
+
+      if (duplicateMatch) {
+        const shouldProceed = await new Promise<boolean>((resolve) => {
+          duplicateConfirmResolverRef.current = resolve;
+          setDuplicateConfirmDialog({ isOpen: true, matchedTrx: duplicateMatch });
+        });
+        if (!shouldProceed) {
+          return;
+        }
+      }
+
+      const now = new Date();
+      const dateFormatted = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+      const timeFormatted = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      const dateTimeFormatted = `${dateFormatted} ${timeFormatted}`;
+      const ymdCompact = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const timeCompact = timeFormatted.replace(/[^0-9]/g, '');
+      const random = Math.floor(100 + Math.random() * 900);
+      const generatedId =
+        payload.trxId && payload.trxId.trim() && !sameIdExists
+          ? payload.trxId.trim().toUpperCase()
+          : `TRX-${ymdCompact}-${timeCompact}-${random}`;
+
+      const newReceipt: TransactionReceipt = {
+        id: generatedId,
+        date: dateFormatted,
+        transactionDate: dateTimeFormatted,
+        websiteTime: timeFormatted,
+        createdAt: now.getTime(),
+        customerName: payload.customerName?.trim() || undefined,
+        paymentMethod: payload.paymentMethod,
+        promoCode: combinedDiscount > 0 ? 'WA-DISKON' : undefined,
+        promoName: combinedDiscount > 0 ? 'Diskon Pesanan WA' : undefined,
+        isResellerMode: checkoutCart.some((i) => i.isRedPrice),
+        items: checkoutCart.map((item) => ({
+          productId: item.productId,
+          sku: item.sku,
+          name: item.name,
+          qty: item.qty,
+          price: item.price,
+          regularPrice: item.regularPrice || item.price,
+          cost: item.cost || 0,
+          subtotal: item.subtotal,
+          total: item.subtotal,
+          margin: item.margin,
+          isRedPrice: item.isRedPrice,
+        })),
+        subtotal: grossSubtotal,
+        discount: combinedDiscount,
+        shippingFee: shipping > 0 ? shipping : undefined,
+        total: finalTotal,
+        margin: Math.max(0, totalMargin),
+        totalQty: totalBottleQty,
+        cashReceived: payload.paymentMethod === 'CASH' ? finalTotal : undefined,
+        cashChange: payload.paymentMethod === 'CASH' ? 0 : undefined,
+        cashier: currentShift.cashierName || 'Kasir',
+        notes: payload.notes,
+        mapsUrl: payload.mapsUrl,
+        status: 'COMPLETED',
+      };
+
+      // 1. Save locally immediately + auto-save customer address & Maps URL
+      StorageService.saveTransaction(newReceipt);
+      CustomerBookService.upsertFromOrder({
+        name: payload.customerName,
+        address: payload.address,
+        mapsUrl: payload.mapsUrl,
+        notes: payload.notes,
+      });
+
+      // 2. Update shift cash sales if CASH
+      if (payload.paymentMethod === 'CASH') {
+        StorageService.updateShiftCashSales(finalTotal);
+      }
+
+      // 3. Refresh UI & open ReceiptModal automatically
+      refreshAllData();
+      setActiveReceipt(newReceipt);
+      setIsReceiptOpen(true);
+
+      // 4. Background push to Google Sheets (or offline queue)
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        OfflineQueueService.enqueueTransaction(newReceipt, 'Perangkat sedang offline');
+        setOfflineQueueCount(OfflineQueueService.getQueue().length);
+        showToast(`✓ Struk ${newReceipt.id} dibuat offline & otomatis dikirim saat online`, 'info', 4500);
+        return;
+      }
+
+      GasApiService.pushTransaction(newReceipt)
+        .then((res) => {
+          if (res.success) {
+            OfflineQueueService.remove(newReceipt.id);
+            showToast(`✓ Struk ${newReceipt.id} tercatat di LOG_PENJUALAN`, 'success');
+            if (newReceipt.shippingFee && newReceipt.shippingFee > 0) {
+              refreshAllData();
+            }
+          } else {
+            OfflineQueueService.enqueueTransaction(newReceipt, res.message || 'Gagal kirim ke Sheets');
+            setOfflineQueueCount(OfflineQueueService.getQueue().length);
+            showToast(`⏳ ${newReceipt.id} masuk antrian offline & akan dikirim ulang otomatis`, 'info', 5000);
+          }
+        })
+        .catch((err) => {
+          console.warn('Background push WA receipt failed, queued offline:', err);
+          OfflineQueueService.enqueueTransaction(newReceipt, err?.message || 'Koneksi terputus');
+          setOfflineQueueCount(OfflineQueueService.getQueue().length);
+          showToast(`⏳ ${newReceipt.id} masuk antrian offline & akan dikirim ulang otomatis`, 'info', 5000);
+        });
+    },
+    [currentShift.cashierName]
+  );
+
+  // Edit existing receipt (payment method, customer name, shipping fee)
+  const handleUpdateTransaction = useCallback(
+    async (trxId: string, patch: EditReceiptPatch) => {
+      const { updated, previous } = StorageService.updateTransaction(trxId, patch);
+      if (!updated || !previous) {
+        showToast('Nota tidak ditemukan untuk diedit.', 'error');
+        return;
+      }
+
+      // Adjust active shift cash sales if payment method or cash total changed
+      const prevCash = previous.paymentMethod === 'CASH' ? Number(previous.total) || 0 : 0;
+      const nextCash = updated.paymentMethod === 'CASH' ? Number(updated.total) || 0 : 0;
+      const cashDelta = nextCash - prevCash;
+      if (cashDelta !== 0) {
+        StorageService.updateShiftCashSales(cashDelta);
+      }
+
+      refreshAllData();
+      setActiveReceipt((prev) => (prev && prev.id === updated.id ? updated : prev));
+
+      if (typeof navigator === 'undefined' || !navigator.onLine) {
+        showToast(`✓ Nota ${updated.id} diperbarui lokal (sedang offline, belum tersinkron ke Sheets)`, 'info', 4500);
+        return;
+      }
+
+      try {
+        const delRes = await GasApiService.deleteTransactionFromGas(updated.id, 'Koreksi Nota');
+        if (delRes?.success) {
+          const pushRes = await GasApiService.pushTransaction(updated);
+          if (pushRes?.success) {
+            showToast(`✓ Nota ${updated.id} diperbarui & tersinkron ke Google Sheets`, 'success');
+          } else {
+            OfflineQueueService.enqueueTransaction(updated, pushRes?.message || 'Gagal kirim ulang nota koreksi');
+            setOfflineQueueCount(OfflineQueueService.getQueue().length);
+            showToast(`Nota ${updated.id} diubah lokal & masuk antrian kirim ulang ke Sheets`, 'info', 4500);
+          }
+        } else {
+          showToast(`✓ Nota ${updated.id} diperbarui lokal (gagal hapus baris lama di Sheets)`, 'info', 4500);
+        }
+      } catch (err) {
+        console.warn('Gagal sinkron koreksi nota ke Sheets:', err);
+        showToast(`✓ Nota ${updated.id} diperbarui lokal (sinkron Sheets tertunda)`, 'info', 4500);
+      }
+    },
+    []
+  );
+
+  // Reorder last order from Customer Book inside Order & Kirim tab
+  const handleReorderCustomerFromDelivery = useCallback(
+    (customer: CustomerSummary) => {
+      if (!customer.lastItems || customer.lastItems.length === 0) {
+        showToast(`Belum ada riwayat item untuk ${customer.name}`, 'info');
+        return;
+      }
+      const nextCart: CartItem[] = [];
+      let skipped = 0;
+      customer.lastItems.forEach((histItem) => {
+        const targetSku = String(histItem.sku || '').toUpperCase().trim();
+        const product = products.find(
+          (p) =>
+            (targetSku && String(p.sku || '').toUpperCase().trim() === targetSku) ||
+            (histItem.productId && p.id === histItem.productId)
+        );
+        if (!product || product.stock <= 0) {
+          skipped += 1;
+          return;
+        }
+        const qty = Math.max(1, Math.min(Number(histItem.qty) || 1, product.stock));
+        const regularPrice = product.price;
+        const redPrice = product.redPrice && product.redPrice > 0 ? product.redPrice : regularPrice;
+        const effectivePrice = isRedPriceMode ? redPrice : regularPrice;
+        nextCart.push({
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          price: effectivePrice,
+          originalPrice: regularPrice,
+          regularPrice,
+          redPrice,
+          cost: product.cost || 0,
+          qty,
+          subtotal: qty * effectivePrice,
+          total: qty * effectivePrice,
+          margin: qty * (effectivePrice - (product.cost || 0)),
+          isRedPrice: isRedPriceMode,
+        });
+      });
+
+      if (nextCart.length === 0) {
+        showToast(`Semua item order terakhir ${customer.name} sedang habis stok`, 'error');
+        return;
+      }
+
+      setCart(nextCart);
+      setCustomerName(customer.name);
+      setActiveTab('pos');
+      showToast(
+        skipped > 0
+          ? `Order terakhir ${customer.name} dimuat ke Kasir (${skipped} item habis dilewati)`
+          : `Order terakhir ${customer.name} dimuat ke Kasir`,
+        'success'
+      );
+    },
+    [products, isRedPriceMode]
+  );
 
   // View Receipt Modal
   const handleViewReceipt = useCallback((receipt: TransactionReceipt) => {
@@ -769,7 +1437,8 @@ export default function App() {
 
   // Void Transaction & Delete from Google Sheets (Mirroring basumurti/ortukill-pos Code.gs v3.5)
   const handleVoidTransaction = async (id: string, reason: string) => {
-    // 1. Optimistic removal seketika di kasir (kembalikan stok & hapus dari tampilan)
+    // 1. Optimistic removal seketika di kasir (kembalikan stok, hapus antrian offline jika ada, & hapus dari tampilan)
+    OfflineQueueService.remove(id);
     StorageService.voidTransaction(id, reason);
     const cleanId = String(id || '').trim().toUpperCase();
     const bareId = cleanId.replace(/^#/, '').replace(/^VOIDED-/, '');
@@ -963,6 +1632,7 @@ export default function App() {
     try {
       const isExpense = rec.type === 'EXPENSE';
       const res = await GasApiService.pushPengeluaranLain({
+        id: savedRec?.id,
         date: rec.date,
         description: rec.description,
         unitPrice: rec.unitPrice,
@@ -1052,12 +1722,14 @@ export default function App() {
         lastUpdateInfo={lastUpdateInfo}
         onSyncData={() => handleSyncSpreadsheet(false)}
         onResetData={handleResetData}
-        onOpenAiCopilot={() => setIsAiCopilotOpen(true)}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
+        offlineQueueCount={offlineQueueCount}
+        isFlushingOfflineQueue={isFlushingOfflineQueue}
+        onFlushOfflineQueue={() => void flushOfflineQueue(true)}
       />
 
-      {/* Lightweight Non-Intrusive Offline / Sync Error Status Banner */}
+      {/* Lightweight Non-Intrusive Offline / Pending Queue / Sync Error Status Banner */}
       {!isOnline ? (
         <div
           role="status"
@@ -1066,8 +1738,37 @@ export default function App() {
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 text-xs font-semibold text-amber-900 dark:text-[var(--warning)]">
             <div className="flex items-center gap-2 min-w-0">
               <WifiOff className="w-4 h-4 text-amber-700 dark:text-[var(--warning)] shrink-0" />
-              <span className="truncate">Mode offline — data tersimpan aman di perangkat</span>
+              <span className="truncate">
+                {offlineQueueCount > 0
+                  ? `Mode offline — ${offlineQueueCount} transaksi menunggu sinyal untuk dikirim`
+                  : 'Mode offline — data tersimpan aman di perangkat'}
+              </span>
             </div>
+          </div>
+        </div>
+      ) : offlineQueueCount > 0 ? (
+        <div
+          role="status"
+          className="bg-[var(--accent-soft)] border-b border-[var(--accent)]/30 px-3 sm:px-6 py-2 no-print"
+        >
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 text-xs font-semibold text-[var(--foreground)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <CloudUpload className={`w-4 h-4 text-[var(--accent)] shrink-0 ${isFlushingOfflineQueue ? 'animate-pulse' : ''}`} />
+              <span className="truncate">
+                {isFlushingOfflineQueue
+                  ? `Mengirim ${offlineQueueCount} transaksi offline ke Google Sheets...`
+                  : `${offlineQueueCount} transaksi offline menunggu dikirim ke Google Sheets`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void flushOfflineQueue(true)}
+              disabled={isFlushingOfflineQueue}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-[var(--accent)] hover:opacity-90 text-[var(--accent-foreground)] text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-[0.97] transition-transform cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFlushingOfflineQueue ? 'animate-spin' : ''}`} />
+              <span>{isFlushingOfflineQueue ? 'Mengirim...' : 'Kirim Sekarang'}</span>
+            </button>
           </div>
         </div>
       ) : syncError ? (
@@ -1175,6 +1876,8 @@ export default function App() {
             onRestoreCartItem={handleRestoreCartItem}
             onClearCart={handleClearCart}
             onProcessCheckout={handleProcessCheckout}
+            onImportOrderToCart={handleImportOrderToCart}
+            onCreateOrderReceiptDirect={handleCreateOrderReceiptDirect}
             onShowToast={showToast}
             brand={brand}
             todayOmset={todaySummary.totalOmset}
@@ -1186,6 +1889,35 @@ export default function App() {
             isRedPriceMode={isRedPriceMode}
             onToggleRedPriceMode={handleToggleRedPriceMode}
           />
+        )}
+
+        {activeTab === 'delivery' && (
+          <ChunkErrorBoundary
+            resetKey={`delivery-${chunkRetryNonce}`}
+            title="Gagal memuat Order & Kirim"
+            onRetry={() => {
+              LazyOrderDeliveryView.reset();
+              setChunkRetryNonce((n) => n + 1);
+            }}
+          >
+            <Suspense fallback={<ViewLoadingFallback label="Memuat Order & Kirim..." />}>
+              <LazyOrderDeliveryView.Component
+                transactions={transactions}
+                finances={financeRecords}
+                products={products}
+                isRedPriceMode={isRedPriceMode}
+                onViewReceipt={handleViewReceipt}
+                onEditReceipt={(trx) => setEditingReceipt(trx)}
+                onImportOrderToCart={(payload) => {
+                  handleImportOrderToCart(payload);
+                  setActiveTab('pos');
+                }}
+                onCreateOrderReceiptDirect={handleCreateOrderReceiptDirect}
+                onReorderCustomer={handleReorderCustomerFromDelivery}
+                onShowToast={showToast}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
         )}
 
         {activeTab === 'today' && (
@@ -1203,6 +1935,7 @@ export default function App() {
                 transactions={todayTransactions}
                 allTransactions={transactions}
                 onViewReceipt={handleViewReceipt}
+                onEditReceipt={(trx) => setEditingReceipt(trx)}
                 onVoidTransaction={handleVoidTransaction}
                 onDeleteTransaction={handleDeleteTransaction}
                 onRefresh={refreshAllData}
@@ -1361,33 +2094,9 @@ export default function App() {
         cartCount={cartCount}
         isConnectedGas={isConnectedGas}
         onResetData={handleResetData}
-        onOpenAiCopilot={() => {
-          void LazyAiCopilotModal.preload();
-          setIsAiCopilotOpen(true);
-        }}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
       />
-
-      {/* Desktop Floating AI Copilot Button (Mobile uses Header button so it never overlaps cart bar) */}
-      <div className="hidden md:block fixed bottom-6 right-6 z-40 no-print">
-        <LiquidSurface borderRadius={999} material="regular" className="rounded-full">
-          <button
-            onClick={() => {
-              void LazyAiCopilotModal.preload();
-              setIsAiCopilotOpen(true);
-            }}
-            onMouseEnter={() => { void LazyAiCopilotModal.preload(); }}
-            type="button"
-            aria-label="Buka AI Copilot Kasir"
-            title="AI Copilot Kasir (Otomasi Suara & Teks)"
-            className="flex items-center gap-2 px-4 py-3 rounded-full text-[var(--foreground)] font-bold text-xs transition-transform hover:scale-[1.03] active:scale-[0.97] cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-            <span>AI Copilot</span>
-          </button>
-        </LiquidSurface>
-      </div>
 
       {/* Thermal Receipt Modal */}
       {isReceiptOpen && activeReceipt && (
@@ -1413,38 +2122,60 @@ export default function App() {
               }}
               onVoidTransaction={handleVoidTransaction}
               onDeleteTransaction={handleDeleteTransaction}
+              onEditReceipt={(trx) => setEditingReceipt(trx)}
               onShowToast={showToast}
             />
           </Suspense>
         </ChunkErrorBoundary>
       )}
 
-      {/* AI Copilot Kasir Modal (Voice & Text Automated Assistant) */}
-      {isAiCopilotOpen && (
-        <ChunkErrorBoundary
-          resetKey={`copilot-${chunkRetryNonce}`}
-          compact
-          title="Gagal memuat AI Copilot"
-          onRetry={() => {
-            LazyAiCopilotModal.reset();
-            setChunkRetryNonce((n) => n + 1);
-          }}
-        >
-          <Suspense fallback={<ModalLoadingFallback label="Membuka AI Copilot..." />}>
-            <LazyAiCopilotModal.Component
-              isOpen={isAiCopilotOpen}
-              onClose={() => setIsAiCopilotOpen(false)}
-              products={products}
-              todayTransactions={todayTransactions}
-              cashierName={currentShift.cashierName || 'Kasir'}
-              brand={brand}
-              onExecuteAction={handleExecuteAiAction}
-              onViewReceipt={handleViewReceipt}
-              onShowToast={showToast}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      )}
+      {/* Koreksi / Edit Nota Modal */}
+      <EditReceiptModal
+        receipt={editingReceipt}
+        allTransactions={transactions}
+        isOpen={Boolean(editingReceipt)}
+        onClose={() => setEditingReceipt(null)}
+        onSave={handleUpdateTransaction}
+      />
+      {/* Smart Duplicate Guard Confirmation Dialog */}
+      <AppConfirmDialog
+        isOpen={duplicateConfirmDialog.isOpen}
+        variant="warning"
+        title="Transaksi Serupa Terdeteksi"
+        description={
+          <div className="space-y-2">
+            <p>
+              Transaksi serupa baru saja tercatat beberapa menit lalu. Tetap simpan transaksi baru?
+            </p>
+            {duplicateConfirmDialog.matchedTrx && (
+              <div className="rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] p-2.5 text-xs space-y-1">
+                <div className="font-bold text-[var(--foreground)]">
+                  Struk #{duplicateConfirmDialog.matchedTrx.id}
+                </div>
+                <div className="text-[var(--muted)]">
+                  Waktu: {duplicateConfirmDialog.matchedTrx.transactionDate || duplicateConfirmDialog.matchedTrx.date} ·{' '}
+                  {duplicateConfirmDialog.matchedTrx.paymentMethod}
+                </div>
+                <div className="font-bold text-[var(--accent)]">
+                  Total: {formatRupiah(duplicateConfirmDialog.matchedTrx.total)}
+                </div>
+              </div>
+            )}
+          </div>
+        }
+        confirmLabel="Ya, Tetap Simpan"
+        cancelLabel="Batal"
+        onConfirm={() => {
+          setDuplicateConfirmDialog({ isOpen: false, matchedTrx: null });
+          duplicateConfirmResolverRef.current?.(true);
+          duplicateConfirmResolverRef.current = null;
+        }}
+        onCancel={() => {
+          setDuplicateConfirmDialog({ isOpen: false, matchedTrx: null });
+          duplicateConfirmResolverRef.current?.(false);
+          duplicateConfirmResolverRef.current = null;
+        }}
+      />
       </div>
     </AppMotionProvider>
   );

@@ -442,8 +442,9 @@ export function isPromoItem(item: {
  * Memeriksa apakah suatu item transaksi termasuk botol minuman yang dihitung.
  * Aturan pengecualian (KECUALI):
  * 1. Bir: Kategori BIR/BEER, SKU bir, nama bir (Prost, Bintang, Singaraja, dll)
- * 2. Promo: SKU/Nama PROMO/POTONGAN/DISKON/VOUCHER atau harga negatif
- * 3. Semua harga minuman di bawah 30rb (harga satuan < 30.000)
+ * 2. Arak: Kategori ARAK, SKU arak, nama arak (Arak, Singaraja Arak, dll)
+ * 3. Promo: SKU/Nama PROMO/POTONGAN/DISKON/VOUCHER atau harga negatif
+ * 4. Semua harga minuman di bawah 30rb (harga satuan < 30.000)
  */
 export function isEligibleBottleItem(item: {
   sku?: string;
@@ -463,14 +464,18 @@ export function isEligibleBottleItem(item: {
     return false;
   }
 
-  // 2. Pengecualian Bir
+  // 2. Pengecualian Bir & Arak
   if (
     cat === 'BIR' ||
     cat === 'BEER' ||
+    cat === 'ARAK' ||
+    cat.includes('ARAK') ||
     classifyProduct(item.sku, item.name) === 'BIR' ||
-    /^(PL-|BP-|SK5-|PALM-|PAL-|KDS-|SAJM-|SA-OT-|S-OT-)/.test(sku) ||
+    /^(PL-|BP-|SK5-|PALM-|PAL-|KDS-|SAJM-|SA-OT-|S-OT-|ARAK-|AR-)/.test(sku) ||
+    sku.includes('ARAK') ||
     name.includes('BIR') ||
     name.includes('BEER') ||
+    name.includes('ARAK') ||
     name.includes('PROST') ||
     name.includes('BINTANG') ||
     name.includes('SINGARAJA') ||
@@ -498,7 +503,7 @@ export function isEligibleBottleItem(item: {
 
 /**
  * Menghitung total botol yang keluar dari daftar transaksi
- * dengan mengecualikan bir, promo, dan semua minuman di bawah 30rb.
+ * dengan mengecualikan bir, arak, promo, dan semua minuman di bawah 30rb.
  */
 export function calculateFilteredBottleCount(transactions: TransactionReceipt[]): number {
   if (!transactions || !Array.isArray(transactions)) return 0;
@@ -1119,6 +1124,99 @@ export class StorageService {
     });
 
     return updated;
+  }
+
+  static updateTransaction(
+    trxId: string,
+    patch: {
+      paymentMethod: PaymentMethod;
+      customerName?: string;
+      shippingFee?: number;
+    }
+  ): { updated: TransactionReceipt | null; previous: TransactionReceipt | null } {
+    const list = this.getTransactions();
+    const targetKey = String(trxId || '').trim().toUpperCase().replace(/^#/, '');
+    const index = list.findIndex(
+      (t) => String(t.id || '').trim().toUpperCase().replace(/^#/, '') === targetKey
+    );
+    if (index < 0) return { updated: null, previous: null };
+
+    const previous = list[index];
+    const nextShipping = Math.max(0, Math.round(Number(patch.shippingFee) || 0));
+    const discount = Math.max(0, Number(previous.discount) || 0);
+    const baseSubtotal =
+      Number(previous.subtotal) > 0
+        ? Number(previous.subtotal)
+        : (previous.items || [])
+            .filter((i) => (Number(i.price) || 0) >= 0 && !String(i.sku || '').toUpperCase().includes('PROMO'))
+            .reduce((sum, i) => sum + (Number(i.total ?? i.subtotal) || i.qty * i.price), 0);
+    const nextTotal = Math.max(0, baseSubtotal - discount + nextShipping);
+    const nextCustomer = patch.customerName?.trim() || undefined;
+    const nextPayment = patch.paymentMethod;
+
+    let cashReceived: number | undefined;
+    let cashChange: number | undefined;
+    if (nextPayment === 'CASH') {
+      const prevReceived = Number(previous.cashReceived) || 0;
+      cashReceived = prevReceived >= nextTotal ? prevReceived : nextTotal;
+      cashChange = Math.max(0, cashReceived - nextTotal);
+    }
+
+    const updated: TransactionReceipt = {
+      ...previous,
+      paymentMethod: nextPayment,
+      customerName: nextCustomer,
+      shippingFee: nextShipping > 0 ? nextShipping : undefined,
+      total: nextTotal,
+      cashReceived,
+      cashChange,
+    };
+
+    const nextList = [...list];
+    nextList[index] = updated;
+    this.setStorageAndCache(STORAGE_KEYS.TRANSACTIONS, nextList);
+
+    // Sync auto-recorded shipping fee entry in local Buku Kas
+    const finId = `FIN-ONGKIR-${previous.id}`;
+    try {
+      const finances = this.getFinanceRecords();
+      const existsIdx = finances.findIndex((f) => f.id === finId);
+      if (nextShipping > 0) {
+        if (existsIdx >= 0) {
+          const nextFinances = [...finances];
+          nextFinances[existsIdx] = {
+            ...nextFinances[existsIdx],
+            amount: nextShipping,
+            description: `Ongkir Nota ${updated.id} (${nextCustomer || 'Pelanggan'})`,
+          };
+          this.setStorageAndCache(STORAGE_KEYS.FINANCES, nextFinances);
+        } else {
+          this.saveFinanceRecord({
+            id: finId,
+            type: 'INCOME',
+            category: 'ONGKIR',
+            categoryLabel: 'Ongkir Pengiriman (+)',
+            amount: nextShipping,
+            description: `Ongkir Nota ${updated.id} (${nextCustomer || 'Pelanggan'})`,
+            cashier: updated.cashier || 'Kasir Utama',
+            date: updated.date,
+          });
+        }
+      } else if (existsIdx >= 0) {
+        this.deleteFinanceRecord(finId);
+      }
+    } catch (err) {
+      console.warn('Gagal menyelaraskan ongkir di Buku Kas lokal:', err);
+    }
+
+    this.setLastUpdateInfo({
+      source: 'POS',
+      sourceLabel: 'Koreksi Nota',
+      details: `Nota ${updated.id} diperbarui (${updated.paymentMethod} · ${formatRupiah(updated.total)})`,
+      itemCounts: { transactions: nextList.length },
+    });
+
+    return { updated, previous };
   }
 
   static voidTransaction(trxId: string, reason: string): TransactionReceipt[] {

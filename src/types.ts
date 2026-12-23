@@ -92,6 +92,7 @@ export interface TransactionReceipt {
   status: 'COMPLETED' | 'VOIDED';
   voidReason?: string;
   isResellerMode?: boolean; // Mode harga merah / reseller aktif
+  mapsUrl?: string; // Tautan titik pengiriman Google Maps (dari order WA)
 }
 
 export interface PromoRule {
@@ -112,7 +113,7 @@ export interface DailySummary {
   totalOmset: number;
   totalMargin: number;
   totalQty: number;
-  filteredBottleQty?: number; // Total botol keluar kecuali bir, promo, dan harga minuman di bawah 30rb
+  filteredBottleQty?: number; // Total botol keluar kecuali bir, arak, promo, dan harga minuman di bawah 30rb
   avgBasketSize: number;
   paymentBreakdown: {
     CASH: { count: number; total: number };

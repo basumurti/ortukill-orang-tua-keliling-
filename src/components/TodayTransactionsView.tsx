@@ -18,7 +18,9 @@ import {
   AlertTriangle,
   Trash2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  X,
+  Edit3,
 } from 'lucide-react';
 import { TransactionReceipt, DailySummary, PaymentMethod } from '../types';
 import { formatRupiah, isPromoItem, isEligibleBottleItem, normalizeDateToYmd } from '../services/storageService';
@@ -32,6 +34,7 @@ interface TodayTransactionsViewProps {
   allTransactions?: TransactionReceipt[];
   onViewReceipt: (receipt: TransactionReceipt) => void;
   onVoidTransaction: (id: string, reason: string) => void;
+  onEditReceipt?: (receipt: TransactionReceipt) => void;
   onDeleteTransaction?: (id: string) => void;
   onRefresh: () => void;
   onSyncSpreadsheet?: () => void;
@@ -145,6 +148,7 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
   allTransactions,
   onViewReceipt,
   onVoidTransaction,
+  onEditReceipt,
   onDeleteTransaction,
   onRefresh,
   onSyncSpreadsheet,
@@ -435,8 +439,8 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
               variant={isToday ? 'primary' : 'outline'}
               size="sm"
               onPress={() => setSelectedDateYmd(todayYmd)}
-              className={`rounded-full text-xs font-bold min-h-[38px] px-3.5 ${
-                isToday ? '' : 'bg-[var(--surface-secondary)] text-[var(--muted)] border-[var(--border)]'
+              className={`rounded-xl text-xs font-bold min-h-[40px] px-3.5 border ${
+                isToday ? 'border-transparent' : 'bg-[var(--surface-secondary)] text-[var(--muted)] border-[var(--border)]'
               }`}
             >
               Hari Ini
@@ -447,15 +451,15 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
               variant={isYesterday ? 'primary' : 'outline'}
               size="sm"
               onPress={() => setSelectedDateYmd(yesterdayYmd)}
-              className={`rounded-full text-xs font-bold min-h-[38px] px-3.5 ${
-                isYesterday ? '' : 'bg-[var(--surface-secondary)] text-[var(--muted)] border-[var(--border)]'
+              className={`rounded-xl text-xs font-bold min-h-[40px] px-3.5 border ${
+                isYesterday ? 'border-transparent' : 'bg-[var(--surface-secondary)] text-[var(--muted)] border-[var(--border)]'
               }`}
             >
               Kemarin
             </Button>
 
             {/* Date Picker Input */}
-            <div className="flex items-center bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] rounded-full px-3 py-1.5 border border-[var(--border)] transition-colors min-h-[38px]">
+            <div className="flex items-center bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] rounded-xl px-3 py-1.5 border border-[var(--border)] transition-colors min-h-[40px]">
               <Calendar className="w-3.5 h-3.5 text-[var(--muted)] mr-1.5 pointer-events-none" />
               <input
                 type="date"
@@ -567,13 +571,13 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
               </h3>
               <span
                 className="text-[10px] font-bold text-amber-700 dark:text-[var(--warning)] bg-[var(--warning-soft)] border border-[var(--warning)]/35 px-1.5 py-0.5 rounded-md tabular-nums"
-                title="Total botol kecuali bir, promo, dan harga minuman di bawah 30rb"
+                title="Total botol kecuali bir, arak, promo, dan harga minuman di bawah 30rb"
               >
-                {daySummary.filteredBottleQty ?? 0} Non-Bir/≥30k
+                {daySummary.filteredBottleQty ?? 0} Non-Bir/Arak/≥30k
               </span>
             </div>
             <p className="text-[11px] text-[var(--muted)] mt-0.5 tabular-nums">
-              Excl. bir, promo &amp; &lt;30rb: <strong className="text-amber-700 dark:text-[var(--warning)]">{daySummary.filteredBottleQty ?? 0} btl</strong>
+              Excl. bir, arak, promo &amp; &lt;30rb: <strong className="text-amber-700 dark:text-[var(--warning)]">{daySummary.filteredBottleQty ?? 0} btl</strong>
             </p>
           </div>
         </Card>
@@ -652,7 +656,7 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
                 size="sm"
                 variant="outline"
                 onPress={() => setSelectedPayment(method)}
-                className={`relative rounded-full font-bold min-h-[38px] px-3.5 whitespace-nowrap shrink-0 overflow-hidden ${
+                className={`relative rounded-xl font-bold min-h-[40px] px-3.5 whitespace-nowrap shrink-0 overflow-hidden border ${
                   isSelected
                     ? 'border-[var(--accent)] text-[var(--accent-foreground)]'
                     : 'bg-[var(--surface-secondary)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--foreground)]'
@@ -661,7 +665,7 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
                 {isSelected && (
                   <AnimatedTabPill
                     layoutId="today-payment-filter-pill"
-                    className="absolute inset-0 rounded-full bg-[var(--accent)] pointer-events-none"
+                    className="absolute inset-0 rounded-xl bg-[var(--accent)] pointer-events-none"
                   />
                 )}
                 <span className="relative z-10">{method === 'ALL' ? 'Semua Metode' : method}</span>
@@ -673,7 +677,7 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
             aria-label="Filter status nota"
-            className="bg-[var(--surface-secondary)] text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-full font-medium text-xs focus:outline-none focus:border-[var(--accent)] cursor-pointer min-h-[38px] shrink-0"
+            className="bg-[var(--surface-secondary)] text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-xl font-medium text-xs focus:outline-none focus:border-[var(--accent)] cursor-pointer min-h-[40px] shrink-0"
           >
             <option value="ALL">Semua Status</option>
             <option value="COMPLETED">Selesai</option>
@@ -791,6 +795,17 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
                           <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
                           <span>Struk</span>
                         </Button>
+                        {!isVoided && onEditReceipt && (
+                          <Button
+                            variant="ghost"
+                            isIconOnly
+                            onPress={() => onEditReceipt(t)}
+                            aria-label="Edit Nota"
+                            className="rounded-xl text-[var(--accent)] hover:bg-[var(--accent-soft)] min-h-[44px] min-w-[44px]"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </Button>
+                        )}
                         {!isVoided && (
                           <Button
                             variant="ghost"
@@ -903,6 +918,18 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
                               >
                                 Struk
                               </Button>
+                              {!isVoided && onEditReceipt && (
+                                <Button
+                                  variant="ghost"
+                                  isIconOnly
+                                  size="sm"
+                                  onPress={() => onEditReceipt(t)}
+                                  aria-label="Edit Nota"
+                                  className="rounded-lg text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
                               {!isVoided && (
                                 <Button
                                   variant="ghost"
@@ -969,17 +996,23 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
               className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] w-full flex flex-col"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 text-[var(--danger)] min-w-0">
                   <AlertTriangle className="w-5 h-5 shrink-0" />
                   <Modal.Heading className="font-bold text-sm sm:text-base text-[var(--foreground)] truncate">
                     Batalkan Transaksi &amp; Hapus di Sheet
                   </Modal.Heading>
                 </div>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setVoidingTrx(null)}
                   aria-label="Tutup dialog void"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {voidingTrx && (
@@ -1053,17 +1086,23 @@ export const TodayTransactionsView: React.FC<TodayTransactionsViewProps> = ({
               className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] w-full flex flex-col"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 text-[var(--danger)] min-w-0">
                   <Trash2 className="w-5 h-5 shrink-0" />
                   <Modal.Heading className="font-bold text-sm sm:text-base text-[var(--foreground)] truncate">
                     Hapus Struk Permanen
                   </Modal.Heading>
                 </div>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setDeletingTrx(null)}
                   aria-label="Tutup dialog hapus"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {deletingTrx && (

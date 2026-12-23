@@ -727,7 +727,7 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
                   size="sm"
                   variant={filterType === 'ALL' ? 'primary' : 'ghost'}
                   onPress={() => setFilterType('ALL')}
-                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[38px] ${
+                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[40px] border border-transparent ${
                     filterType === 'ALL' ? '' : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
@@ -738,7 +738,7 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
                   size="sm"
                   variant={filterType === 'EXPENSE' ? 'danger' : 'ghost'}
                   onPress={() => setFilterType('EXPENSE')}
-                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[38px] ${
+                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[40px] border border-transparent ${
                     filterType === 'EXPENSE' ? '' : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
@@ -749,7 +749,7 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
                   size="sm"
                   variant={filterType === 'INCOME' ? 'primary' : 'ghost'}
                   onPress={() => setFilterType('INCOME')}
-                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[38px] ${
+                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap min-h-[40px] border border-transparent ${
                     filterType === 'INCOME'
                       ? 'bg-[var(--success)] text-[var(--success-foreground)]'
                       : 'text-[var(--muted)] hover:text-[var(--foreground)]'

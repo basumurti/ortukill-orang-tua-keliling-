@@ -880,17 +880,32 @@ function saveTransaction(trx) {
   }
 
   const lock = LockService.getScriptLock();
+  let activeLock = null;
   let hasLock = false;
   try {
-    hasLock = lock.tryLock(10000);
+    if (lock.tryLock(10000)) {
+      hasLock = true;
+      activeLock = lock;
+    }
   } catch (e) {
     hasLock = false;
   }
   if (!hasLock) {
     try {
       const docLock = LockService.getDocumentLock();
-      if (docLock) hasLock = docLock.tryLock(5000);
+      if (docLock && docLock.tryLock(5000)) {
+        hasLock = true;
+        activeLock = docLock;
+      }
     } catch (e) {}
+  }
+
+  if (!hasLock) {
+    return {
+      success: false,
+      retryable: true,
+      message: 'Spreadsheet sedang memproses transaksi dari perangkat lain, silakan coba lagi.'
+    };
   }
 
   try {
@@ -1038,10 +1053,12 @@ function saveTransaction(trx) {
 
     // ATURAN MUTLAK: Semua ongkir masuk ke sheet LAIN-LAIN (BUKAN LOG_PENJUALAN)
     const shippingFeeVal = Number(trx.shippingFee) || 0;
+    const dateOnly = finalDateStr ? finalDateStr.split(' ')[0] : Utilities.formatDate(now, 'Asia/Jakarta', 'dd/MM/yyyy');
     let ongkirResult = null;
     if (shippingFeeVal > 0) {
       try {
         ongkirResult = recordPengeluaranLain({
+          id: 'ONGKIR-' + trxId,
           date: dateOnly,
           description: 'Ongkir Nota ' + trxId + (customerName ? ' (' + customerName + ')' : ''),
           unitPrice: shippingFeeVal,
@@ -1051,7 +1068,7 @@ function saveTransaction(trx) {
           type: 'INCOME',
           category: 'ONGKIR',
           isIncome: true
-        });
+        }, true);
       } catch (ongkirErr) {
         // ignore
       }
@@ -1068,8 +1085,8 @@ function saveTransaction(trx) {
       ongkirRecordedInLainLain: !!ongkirResult
     };
   } finally {
-    if (hasLock) {
-      try { lock.releaseLock(); } catch (e) {}
+    if (hasLock && activeLock) {
+      try { activeLock.releaseLock(); } catch (e) {}
     }
   }
 }
@@ -1085,20 +1102,51 @@ function recordBarangMasuk(entry) {
   }
 
   const lock = LockService.getScriptLock();
+  let activeLock = null;
   let hasLock = false;
   try {
-    hasLock = lock.tryLock(10000);
+    if (lock.tryLock(10000)) {
+      hasLock = true;
+      activeLock = lock;
+    }
   } catch (e) {
     hasLock = false;
   }
   if (!hasLock) {
     try {
       const docLock = LockService.getDocumentLock();
-      if (docLock) hasLock = docLock.tryLock(5000);
+      if (docLock && docLock.tryLock(5000)) {
+        hasLock = true;
+        activeLock = docLock;
+      }
     } catch (e) {}
   }
 
+  if (!hasLock) {
+    return {
+      success: false,
+      retryable: true,
+      message: 'Spreadsheet sedang memproses transaksi dari perangkat lain, silakan coba lagi.'
+    };
+  }
+
   try {
+    const entryId = String(entry.id || '').trim();
+    if (entryId) {
+      try {
+        const cachedRow = CacheService.getScriptCache().get('BM_ID_' + entryId);
+        if (cachedRow) {
+          return {
+            success: true,
+            message: 'Barang masuk ' + entry.sku + ' (' + entryId + ') sudah pernah dicatat di LOG_BARANG_MASUK (Abaikan duplikat).',
+            isDuplicateSkipped: true,
+            id: entryId,
+            rowNumber: Number(cachedRow) || undefined
+          };
+        }
+      } catch (cacheErr) {}
+    }
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     let sheet = ss.getSheetByName(CONFIG.SHEETS.BARANG_MASUK);
     if (!sheet) {
@@ -1110,7 +1158,7 @@ function recordBarangMasuk(entry) {
     }
 
     const now = new Date();
-    const formattedDate = Utilities.formatDate(now, 'Asia/Jakarta', 'dd/MM/yyyy');
+    const formattedDate = entry.date ? String(entry.date).trim() : Utilities.formatDate(now, 'Asia/Jakarta', 'dd/MM/yyyy');
     const sku = String(entry.sku).trim();
     const qty = Number(entry.qty) || 0;
     const cost = Number(entry.cost) || 0;
@@ -1118,25 +1166,44 @@ function recordBarangMasuk(entry) {
     const supplier = String(entry.supplier || entry.supplierOrNotes || 'orang tua').trim();
     const totalCost = Number(entry.totalCost) || (qty * cost);
 
-    // === LAPIS KEAMANAN 2: CEK DUPLIKAT BARANG MASUK SEBELUM INSERT ===
+    // === LAPIS KEAMANAN 2: CEK DUPLIKAT BARANG MASUK BERDASARKAN UNIQUE ID & ISI ===
     const lastRowBM = sheet.getLastRow();
     if (lastRowBM >= CONFIG.BARANG_MASUK.DATA_START_ROW) {
       const numRowsBM = lastRowBM - CONFIG.BARANG_MASUK.DATA_START_ROW + 1;
       const existingBM = sheet.getRange(CONFIG.BARANG_MASUK.DATA_START_ROW, 2, numRowsBM, 7).getValues();
+      const existingNotes = entryId
+        ? sheet.getRange(CONFIG.BARANG_MASUK.DATA_START_ROW, CONFIG.BARANG_MASUK.START_COLUMN, numRowsBM, 1).getNotes()
+        : null;
 
       for (let i = 0; i < existingBM.length; i++) {
-        const exDate = String(existingBM[i][0] || '').trim(); // B: Tanggal
-        const exSku = String(existingBM[i][1] || '').trim();  // C: SKU
-        const exQty = Number(existingBM[i][4]) || 0;           // F: Qty
-        const exTotalCost = Number(existingBM[i][6]) || 0;     // H: Total Cost
+        if (entryId && existingNotes) {
+          const noteStr = String(existingNotes[i][0] || '').trim();
+          if (noteStr === ('ID:' + entryId)) {
+            return {
+              success: true,
+              message: 'Barang masuk ' + sku + ' (' + entryId + ') sudah pernah dicatat di LOG_BARANG_MASUK (Abaikan duplikat).',
+              isDuplicateSkipped: true,
+              id: entryId,
+              rowNumber: CONFIG.BARANG_MASUK.DATA_START_ROW + i
+            };
+          }
+        }
 
-        if (exDate === formattedDate && exSku === sku && exQty === qty && Math.abs(exTotalCost - totalCost) < 0.01) {
-          return {
-            success: true,
-            message: 'Barang masuk ' + sku + ' (' + qty + ' pcs) sudah pernah dicatat di LOG_BARANG_MASUK (Abaikan duplikat).',
-            isDuplicateSkipped: true,
-            rowNumber: CONFIG.BARANG_MASUK.DATA_START_ROW + i
-          };
+        if (!entryId) {
+          const exDate = formatDateDisplay(existingBM[i][0]).split(' ')[0] || String(existingBM[i][0] || '').trim(); // B: Tanggal
+          const exSku = String(existingBM[i][1] || '').trim();  // C: SKU
+          const exQty = Number(existingBM[i][4]) || 0;           // F: Qty
+          const exSupplier = String(existingBM[i][5] || '').trim(); // G: Supplier
+          const exTotalCost = Number(existingBM[i][6]) || 0;     // H: Total Cost
+
+          if (exDate === formattedDate && exSku === sku && exQty === qty && exSupplier === supplier && Math.abs(exTotalCost - totalCost) < 0.01) {
+            return {
+              success: true,
+              message: 'Barang masuk ' + sku + ' (' + qty + ' pcs) sudah pernah dicatat di LOG_BARANG_MASUK (Abaikan duplikat).',
+              isDuplicateSkipped: true,
+              rowNumber: CONFIG.BARANG_MASUK.DATA_START_ROW + i
+            };
+          }
         }
       }
     }
@@ -1176,17 +1243,27 @@ function recordBarangMasuk(entry) {
     sheet.getRange(targetRow, CONFIG.BARANG_MASUK.START_COLUMN, 1, CONFIG.BARANG_MASUK.NUM_COLUMNS)
       .setValues([rowData]);
 
+    if (entryId) {
+      try {
+        sheet.getRange(targetRow, CONFIG.BARANG_MASUK.START_COLUMN).setNote('ID:' + entryId);
+      } catch (noteErr) {}
+      try {
+        CacheService.getScriptCache().put('BM_ID_' + entryId, String(targetRow), 21600);
+      } catch (cachePutErr) {}
+    }
+
     return {
       success: true,
       message: 'Barang masuk ' + sku + ' (' + qty + ' pcs) tersimpan di LOG_BARANG_MASUK baris ' + targetRow + '.',
+      id: entryId || ('BM-ROW-' + targetRow),
       rowNumber: targetRow,
       sku: sku,
       qty: qty,
       stockTouched: false
     };
   } finally {
-    if (hasLock) {
-      try { lock.releaseLock(); } catch (e) {}
+    if (hasLock && activeLock) {
+      try { activeLock.releaseLock(); } catch (e) {}
     }
   }
 }
@@ -1619,114 +1696,238 @@ function getPengeluaranLainHistory() {
   return { success: true, count: list.length, list: list };
 }
 
-function recordPengeluaranLain(entry) {
+function recordPengeluaranLain(entry, skipLock) {
   if (!entry) {
     return { success: false, message: 'Data pengeluaran tidak boleh kosong.' };
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(CONFIG.SHEETS.LAIN_LAIN);
-  if (!sheet) {
-    const sheets = ss.getSheets();
-    for (let i = 0; i < sheets.length; i++) {
-      const name = sheets[i].getName().trim().toUpperCase();
-      if (name === 'LAIN-LAIN' || name === 'LAIN_LAIN' || name === 'PENGELUARAN LAIN-LAIN') {
-        sheet = sheets[i];
+  let activeLock = null;
+  let hasLock = false;
+  if (!skipLock) {
+    const lock = LockService.getScriptLock();
+    try {
+      if (lock.tryLock(10000)) {
+        hasLock = true;
+        activeLock = lock;
+      }
+    } catch (e) {
+      hasLock = false;
+    }
+    if (!hasLock) {
+      try {
+        const docLock = LockService.getDocumentLock();
+        if (docLock && docLock.tryLock(5000)) {
+          hasLock = true;
+          activeLock = docLock;
+        }
+      } catch (e) {}
+    }
+
+    if (!hasLock) {
+      return {
+        success: false,
+        retryable: true,
+        message: 'Spreadsheet sedang memproses transaksi dari perangkat lain, silakan coba lagi.'
+      };
+    }
+  }
+
+  try {
+    const entryId = String(entry.id || '').trim();
+    const tanggal = entry.date || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy');
+    const keterangan = String(entry.description || entry.keterangan || '-').trim();
+    const rawHarga = Number(entry.unitPrice ?? entry.price ?? entry.amount ?? 0);
+    const jumlah = Number(entry.qty ?? 1);
+    const rawTotal = Number(entry.amount ?? entry.total ?? (rawHarga * jumlah));
+    const dibayarDengan = String(entry.paymentMethod || entry.paidWith || 'CASH').toUpperCase();
+
+    // ATURAN MUTLAK:
+    // 1. Jika ini Pemasukan (misal Ongkir dari transaksi), simpan nilai positif (+).
+    // 2. Jika ini Pengeluaran, pastikan ketika di-input di sheet nilainya menjadi MINUS (-).
+    const isIncome = entry.type === 'INCOME' || entry.isIncome === true || keterangan.toUpperCase().indexOf('ONGKIR') >= 0;
+
+    let harga = 0;
+    let total = 0;
+    if (isIncome) {
+      harga = Math.abs(rawHarga);
+      total = Math.abs(rawTotal);
+    } else {
+      // Pengeluaran bernilai MINUS di sheet
+      harga = -Math.abs(rawHarga);
+      total = -Math.abs(rawTotal);
+    }
+
+    let ongkirTrxId = '';
+    if (entryId.toUpperCase().indexOf('ONGKIR-') === 0) {
+      ongkirTrxId = entryId.slice(7).trim().toUpperCase();
+    } else {
+      const ongkirMatch = keterangan.match(/Ongkir\s+Nota\s+([A-Za-z0-9_-]+)/i);
+      if (ongkirMatch && ongkirMatch[1]) {
+        ongkirTrxId = ongkirMatch[1].trim().toUpperCase();
+      }
+    }
+
+    if (entryId) {
+      try {
+        const cachedRow = CacheService.getScriptCache().get('PL_ID_' + entryId);
+        if (cachedRow) {
+          return {
+            success: true,
+            message: 'Catatan "' + keterangan + '" (' + entryId + ') sudah pernah dicatat di LAIN-LAIN (Abaikan duplikat).',
+            isDuplicateSkipped: true,
+            rowNumber: Number(cachedRow) || undefined
+          };
+        }
+      } catch (cacheErr) {}
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(CONFIG.SHEETS.LAIN_LAIN);
+    if (!sheet) {
+      const sheets = ss.getSheets();
+      for (let i = 0; i < sheets.length; i++) {
+        const name = sheets[i].getName().trim().toUpperCase();
+        if (name === 'LAIN-LAIN' || name === 'LAIN_LAIN' || name === 'PENGELUARAN LAIN-LAIN') {
+          sheet = sheets[i];
+          break;
+        }
+      }
+    }
+
+    // Jika belum ada sheet LAIN-LAIN, buat otomatis dengan template
+    if (!sheet) {
+      sheet = ss.insertSheet(CONFIG.SHEETS.LAIN_LAIN);
+      sheet.getRange('A2:F2').merge().setValue('PENGELUARAN LAIN-LAIN')
+        .setFontWeight('bold').setFontSize(13).setHorizontalAlignment('center');
+      sheet.getRange(CONFIG.PENGELUARAN_LAIN.HEADER_ROW, CONFIG.PENGELUARAN_LAIN.START_COLUMN, 1, CONFIG.PENGELUARAN_LAIN.NUM_COLUMNS)
+        .setValues([['Tanggal', 'Keterangan', 'Harga', 'Jumlah', 'Total', 'Dibayar dengan']])
+        .setBackground('#0F172A').setFontColor('#FFFFFF').setFontWeight('bold');
+      sheet.getRange('H4:H7').setValues([['BCA'], ['CASH'], ['GOPAY'], ['JAGO']]);
+    }
+
+    // Cek Duplikat di sheet LAIN-LAIN (Unique ID note / ONGKIR-trxId / exact row without ID)
+    const sheetLastRow = sheet.getLastRow();
+    if (sheetLastRow >= CONFIG.PENGELUARAN_LAIN.DATA_START_ROW) {
+      const numScan = sheetLastRow - CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + 1;
+      const existingValues = sheet.getRange(
+        CONFIG.PENGELUARAN_LAIN.DATA_START_ROW,
+        CONFIG.PENGELUARAN_LAIN.START_COLUMN,
+        numScan,
+        CONFIG.PENGELUARAN_LAIN.NUM_COLUMNS
+      ).getValues();
+      const existingNotes = sheet.getRange(
+        CONFIG.PENGELUARAN_LAIN.DATA_START_ROW,
+        CONFIG.PENGELUARAN_LAIN.START_COLUMN,
+        numScan,
+        1
+      ).getNotes();
+
+      for (let i = 0; i < existingValues.length; i++) {
+        const noteStr = String(existingNotes[i][0] || '').trim();
+        const exDesc = String(existingValues[i][1] || '').trim();
+        const exTotal = Number(existingValues[i][4]) || 0;
+        const exPay = String(existingValues[i][5] || '').trim().toUpperCase();
+        const exDate = formatDateDisplay(existingValues[i][0]).split(' ')[0] || String(existingValues[i][0] || '').trim();
+
+        if (entryId && noteStr === ('ID:' + entryId)) {
+          return {
+            success: true,
+            message: 'Catatan "' + keterangan + '" (' + entryId + ') sudah pernah dicatat di LAIN-LAIN (Abaikan duplikat).',
+            isDuplicateSkipped: true,
+            rowNumber: CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + i
+          };
+        }
+
+        if (ongkirTrxId && exDesc.toUpperCase().indexOf('ONGKIR NOTA ' + ongkirTrxId) >= 0) {
+          return {
+            success: true,
+            message: 'Ongkir untuk Nota ' + ongkirTrxId + ' sudah tercatat di LAIN-LAIN (Abaikan duplikat).',
+            isDuplicateSkipped: true,
+            rowNumber: CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + i
+          };
+        }
+
+        if (!entryId && exDate === tanggal && exDesc === keterangan && Math.abs(exTotal - total) < 0.01 && exPay === dibayarDengan) {
+          return {
+            success: true,
+            message: 'Catatan "' + keterangan + '" sudah pernah dicatat di LAIN-LAIN (Abaikan duplikat).',
+            isDuplicateSkipped: true,
+            rowNumber: CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + i
+          };
+        }
+      }
+    }
+
+    // Cari baris kosong pertama mulai dari baris 4
+    const lastRow = Math.max(sheet.getLastRow(), CONFIG.PENGELUARAN_LAIN.DATA_START_ROW - 1);
+    const rowCountToScan = Math.max(1, lastRow - CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + 1);
+    const checkValues = sheet.getRange(CONFIG.PENGELUARAN_LAIN.DATA_START_ROW, 1, rowCountToScan, 2).getValues();
+
+    let targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW;
+    let foundEmpty = false;
+
+    for (let i = 0; i < checkValues.length; i++) {
+      const dateVal = checkValues[i][0];
+      const descVal = String(checkValues[i][1] || '').trim();
+
+      if (!dateVal && !descVal) {
+        targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + i;
+        foundEmpty = true;
         break;
       }
     }
-  }
 
-  // Jika belum ada sheet LAIN-LAIN, buat otomatis dengan template
-  if (!sheet) {
-    sheet = ss.insertSheet(CONFIG.SHEETS.LAIN_LAIN);
-    sheet.getRange('A2:F2').merge().setValue('PENGELUARAN LAIN-LAIN')
-      .setFontWeight('bold').setFontSize(13).setHorizontalAlignment('center');
-    sheet.getRange(CONFIG.PENGELUARAN_LAIN.HEADER_ROW, CONFIG.PENGELUARAN_LAIN.START_COLUMN, 1, CONFIG.PENGELUARAN_LAIN.NUM_COLUMNS)
-      .setValues([['Tanggal', 'Keterangan', 'Harga', 'Jumlah', 'Total', 'Dibayar dengan']])
-      .setBackground('#0F172A').setFontColor('#FFFFFF').setFontWeight('bold');
-    sheet.getRange('H4:H7').setValues([['BCA'], ['CASH'], ['GOPAY'], ['JAGO']]);
-  }
-
-  // Cari baris kosong pertama mulai dari baris 4
-  const lastRow = Math.max(sheet.getLastRow(), CONFIG.PENGELUARAN_LAIN.DATA_START_ROW - 1);
-  const rowCountToScan = Math.max(1, lastRow - CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + 1);
-  const checkValues = sheet.getRange(CONFIG.PENGELUARAN_LAIN.DATA_START_ROW, 1, rowCountToScan, 2).getValues();
-
-  let targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW;
-  let foundEmpty = false;
-
-  for (let i = 0; i < checkValues.length; i++) {
-    const dateVal = checkValues[i][0];
-    const descVal = String(checkValues[i][1] || '').trim();
-
-    if (!dateVal && !descVal) {
-      targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + i;
-      foundEmpty = true;
-      break;
+    if (!foundEmpty) {
+      targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + checkValues.length;
     }
-  }
 
-  if (!foundEmpty) {
-    targetRow = CONFIG.PENGELUARAN_LAIN.DATA_START_ROW + checkValues.length;
-  }
+    const rowData = [
+      [tanggal, keterangan, harga, jumlah, total, dibayarDengan]
+    ];
 
-  const tanggal = entry.date || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy');
-  const keterangan = String(entry.description || entry.keterangan || '-').trim();
-  const rawHarga = Number(entry.unitPrice ?? entry.price ?? entry.amount ?? 0);
-  const jumlah = Number(entry.qty ?? 1);
-  const rawTotal = Number(entry.amount ?? entry.total ?? (rawHarga * jumlah));
-  const dibayarDengan = String(entry.paymentMethod || entry.paidWith || 'CASH').toUpperCase();
+    sheet.getRange(targetRow, CONFIG.PENGELUARAN_LAIN.START_COLUMN, 1, CONFIG.PENGELUARAN_LAIN.NUM_COLUMNS)
+      .setValues(rowData);
 
-  // ATURAN MUTLAK:
-  // 1. Jika ini Pemasukan (misal Ongkir dari transaksi), simpan nilai positif (+).
-  // 2. Jika ini Pengeluaran, pastikan ketika di-input di sheet nilainya menjadi MINUS (-).
-  const isIncome = entry.type === 'INCOME' || entry.isIncome === true || keterangan.toUpperCase().indexOf('ONGKIR') >= 0;
+    if (entryId) {
+      try {
+        sheet.getRange(targetRow, CONFIG.PENGELUARAN_LAIN.START_COLUMN).setNote('ID:' + entryId);
+      } catch (noteErr) {}
+      try {
+        CacheService.getScriptCache().put('PL_ID_' + entryId, String(targetRow), 21600);
+      } catch (cachePutErr) {}
+    }
 
-  let harga = 0;
-  let total = 0;
-  if (isIncome) {
-    harga = Math.abs(rawHarga);
-    total = Math.abs(rawTotal);
-  } else {
-    // Pengeluaran bernilai MINUS di sheet
-    harga = -Math.abs(rawHarga);
-    total = -Math.abs(rawTotal);
-  }
+    // Format angka mata uang untuk Harga dan Total (format angka minus dengan warna merah)
+    try {
+      sheet.getRange(targetRow, 3).setNumberFormat('#,##0;[Red]-#,##0');
+      sheet.getRange(targetRow, 4).setNumberFormat('#,##0');
+      sheet.getRange(targetRow, 5).setNumberFormat('#,##0;[Red]-#,##0');
+    } catch (fmtErr) {}
 
-  const rowData = [
-    [tanggal, keterangan, harga, jumlah, total, dibayarDengan]
-  ];
-
-  sheet.getRange(targetRow, CONFIG.PENGELUARAN_LAIN.START_COLUMN, 1, CONFIG.PENGELUARAN_LAIN.NUM_COLUMNS)
-    .setValues(rowData);
-
-  // Format angka mata uang untuk Harga dan Total (format angka minus dengan warna merah)
-  try {
-    sheet.getRange(targetRow, 3).setNumberFormat('#,##0;[Red]-#,##0');
-    sheet.getRange(targetRow, 4).setNumberFormat('#,##0');
-    sheet.getRange(targetRow, 5).setNumberFormat('#,##0;[Red]-#,##0');
-  } catch (fmtErr) {}
-
-  return {
-    success: true,
-    message: (isIncome ? 'Ongkir / Pemasukan "' : 'Pengeluaran "') + keterangan + '" (' + total + ') berhasil dicatat ke sheet LAIN-LAIN baris ' + targetRow + '.',
-    rowNumber: targetRow,
-    entry: {
-      id: 'LAIN-ROW-' + targetRow + '-' + Date.now(),
+    return {
+      success: true,
+      message: (isIncome ? 'Ongkir / Pemasukan "' : 'Pengeluaran "') + keterangan + '" (' + total + ') berhasil dicatat ke sheet LAIN-LAIN baris ' + targetRow + '.',
       rowNumber: targetRow,
-      date: tanggal,
-      description: keterangan,
-      unitPrice: Math.abs(harga),
-      qty: jumlah,
-      amount: Math.abs(total),
-      sheetRawTotal: total,
-      paymentMethod: dibayarDengan,
-      type: isIncome ? 'INCOME' : 'EXPENSE',
-      category: isIncome ? 'ONGKIR' : 'PENGELUARAN_LAIN',
-      syncStatus: 'SYNCED'
+      entry: {
+        id: entryId || ('LAIN-ROW-' + targetRow + '-' + Date.now()),
+        rowNumber: targetRow,
+        date: tanggal,
+        description: keterangan,
+        unitPrice: Math.abs(harga),
+        qty: jumlah,
+        amount: Math.abs(total),
+        sheetRawTotal: total,
+        paymentMethod: dibayarDengan,
+        type: isIncome ? 'INCOME' : 'EXPENSE',
+        category: isIncome ? 'ONGKIR' : 'PENGELUARAN_LAIN',
+        syncStatus: 'SYNCED'
+      }
+    };
+  } finally {
+    if (!skipLock && hasLock && activeLock) {
+      try { activeLock.releaseLock(); } catch (e) {}
     }
-  };
+  }
 }
 
 function deletePengeluaranLain(rowNumber) {

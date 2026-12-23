@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useDeferredValue } from 'react';
-import { Button, Card, Chip, Drawer, Input, Separator } from '@heroui/react';
+import { Button, Card, Chip, Drawer, Input, Modal, Separator } from '@heroui/react';
 import {
   Search,
   Plus,
@@ -10,6 +10,7 @@ import {
   CreditCard,
   QrCode,
   User,
+  Users,
   Tag,
   Sparkles,
   AlertTriangle,
@@ -32,6 +33,12 @@ import {
   Gift,
   Loader2,
   CalendarDays,
+  Flame,
+  Phone,
+  MapPin,
+  Edit3,
+  Check,
+  ClipboardPaste,
 } from 'lucide-react';
 import { Product, CartItem, PaymentMethod, BrandConfig, TransactionReceipt } from '../types';
 import {
@@ -41,7 +48,13 @@ import {
   isDateToday,
   calculateFilteredBottleCount,
 } from '../services/storageService';
+import {
+  CustomerBookService,
+  CustomerSummary,
+  normalizeCustomerKey,
+} from '../services/customerBookService';
 import { PromoSelectorModal } from './PromoSelectorModal';
+import { PasteOrderModal, ImportedOrderPayload } from './PasteOrderModal';
 import { AppConfirmDialog } from './AppConfirmDialog';
 import { useOverlayHistory } from '../utils/useOverlayHistory';
 import { AnimatedTabPill } from './ui/motion/MotionPrimitives';
@@ -200,6 +213,8 @@ interface PosRegisterViewProps {
   onRestoreCartItem?: (item: CartItem, index?: number) => void;
   onClearCart: () => void;
   onProcessCheckout: (customDateOption?: CustomDateOption) => Promise<void> | void;
+  onImportOrderToCart?: (payload: ImportedOrderPayload) => void;
+  onCreateOrderReceiptDirect?: (payload: ImportedOrderPayload) => Promise<void> | void;
   onShowToast?: (
     message: string,
     type?: 'success' | 'error' | 'info',
@@ -212,7 +227,7 @@ interface PosRegisterViewProps {
   todayCount?: number;
   todayFilteredBottleQty?: number;
   isConnectedGas?: boolean;
-  onNavigateTab?: (tab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance') => void;
+  onNavigateTab?: (tab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance' | 'delivery') => void;
   isRedPriceMode?: boolean;
   onToggleRedPriceMode?: (enabled: boolean) => void;
 }
@@ -645,6 +660,8 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
   onRestoreCartItem,
   onClearCart,
   onProcessCheckout,
+  onImportOrderToCart,
+  onCreateOrderReceiptDirect,
   onShowToast,
   brand,
   todayOmset = 0,
@@ -664,7 +681,19 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
   const [isCartSheetOpen, setIsCartSheetOpen] = useState(false);
   const [isMoreOptionsOpen, setIsMoreOptionsOpen] = useState(false);
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
+  const [isPasteOrderOpen, setIsPasteOrderOpen] = useState(false);
   const [showClearCartConfirm, setShowClearCartConfirm] = useState(false);
+
+  // Buku Pelanggan Langganan & Autocomplete
+  const [isCustomerBookOpen, setIsCustomerBookOpen] = useState(false);
+  const [customerBookQuery, setCustomerBookQuery] = useState('');
+  const [customerMetaRevision, setCustomerMetaRevision] = useState(0);
+  const [editingCustomerKey, setEditingCustomerKey] = useState<string | null>(null);
+  const [editCustName, setEditCustName] = useState('');
+  const [editCustPhone, setEditCustPhone] = useState('');
+  const [editCustAddress, setEditCustAddress] = useState('');
+  const [editCustNotes, setEditCustNotes] = useState('');
+  const [isCartCustomerDropdownOpen, setIsCartCustomerDropdownOpen] = useState(false);
 
   // Debounce SKU / product search (~150ms)
   useEffect(() => {
@@ -674,10 +703,11 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // History Back + Body Scroll Lock for Cart Sheet
+  // History Back + Body Scroll Lock for overlays
   useOverlayHistory(isCartSheetOpen, () => setIsCartSheetOpen(false), 'pos-cart-sheet');
+  useOverlayHistory(isCustomerBookOpen, () => setIsCustomerBookOpen(false), 'pos-customer-book');
 
-  // Menghitung botol keluar hari ini (kecuali bir, promo, dan harga minuman di bawah 30rb)
+  // Menghitung botol keluar hari ini (kecuali bir, arak, promo, dan harga minuman di bawah 30rb)
   const computedFilteredBottleQty = useMemo(() => {
     if (typeof todayFilteredBottleQty === 'number') {
       return todayFilteredBottleQty;
@@ -727,14 +757,181 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
     [products]
   );
 
-  const categories: string[] = useMemo(
-    () => ['ALL', ...presentCategories, 'Daftar Promo'],
-    [presentCategories]
+  // Hitung produk Terlaris murni dari transaksi selesai asli (tanpa data dummy)
+  const bestsellerStats = useMemo(() => {
+    const skuQty = new Map<string, number>();
+    (transactions || []).forEach((trx) => {
+      if (trx.status === 'VOIDED') return;
+      (trx.items || []).forEach((item) => {
+        const sku = String(item.sku || '').toUpperCase().trim();
+        if (!sku || sku.includes('PROMO') || (Number(item.price) || 0) < 0) return;
+        skuQty.set(sku, (skuQty.get(sku) || 0) + (Number(item.qty) || 0));
+      });
+    });
+
+    const validSkuSet = new Set(
+      products
+        .filter((p) => {
+          const skuUpper = String(p.sku || '').toUpperCase();
+          const nameUpper = String(p.name || '').toUpperCase();
+          return (
+            !skuUpper.includes('PROMO') &&
+            !nameUpper.includes('PROMO') &&
+            !nameUpper.includes('POTONGAN') &&
+            p.category !== 'PROMO'
+          );
+        })
+        .map((p) => String(p.sku || '').toUpperCase().trim())
+    );
+
+    const ranked = Array.from(skuQty.entries())
+      .filter(([sku, qty]) => qty > 0 && validSkuSet.has(sku))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12);
+
+    return {
+      rankedSkus: new Set(ranked.map(([sku]) => sku)),
+      skuQtyMap: skuQty,
+      count: ranked.length,
+    };
+  }, [transactions, products]);
+
+  // Buku Pelanggan Langganan (dari transaksi asli + catatan kontak tersimpan lokal)
+  const customerDirectory = useMemo(
+    () => CustomerBookService.buildCustomerDirectory(transactions || []),
+    [transactions, customerMetaRevision]
   );
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerBookQuery.trim().toLowerCase();
+    if (!q) return customerDirectory;
+    return customerDirectory.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.phone && c.phone.toLowerCase().includes(q)) ||
+        (c.address && c.address.toLowerCase().includes(q)) ||
+        (c.notes && c.notes.toLowerCase().includes(q))
+    );
+  }, [customerDirectory, customerBookQuery]);
+
+  const matchingCartCustomers = useMemo(() => {
+    const q = customerName.trim().toLowerCase();
+    if (!q) return customerDirectory.slice(0, 5);
+    return customerDirectory
+      .filter((c) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.toLowerCase().includes(q)))
+      .slice(0, 5);
+  }, [customerDirectory, customerName]);
+
+  const selectedCustomerSummary = useMemo(() => {
+    const key = normalizeCustomerKey(customerName);
+    if (!key) return null;
+    return customerDirectory.find((c) => c.key === key) || null;
+  }, [customerDirectory, customerName]);
+
+  const handleReorderCustomerLastItems = useCallback(
+    (customer: CustomerSummary) => {
+      if (!customer.lastItems || customer.lastItems.length === 0) {
+        onShowToast?.(`Belum ada riwayat item untuk ${customer.name}`, 'info');
+        return;
+      }
+
+      let addedUnits = 0;
+      let skippedCount = 0;
+
+      customer.lastItems.forEach((histItem) => {
+        const targetSku = String(histItem.sku || '').toUpperCase().trim();
+        const product = products.find(
+          (p) =>
+            (targetSku && String(p.sku || '').toUpperCase().trim() === targetSku) ||
+            (histItem.productId && p.id === histItem.productId)
+        );
+
+        if (!product || product.stock <= 0) {
+          skippedCount += 1;
+          return;
+        }
+
+        const desiredQty = Math.max(1, Math.min(Number(histItem.qty) || 1, product.stock));
+        for (let i = 0; i < desiredQty; i++) {
+          onAddToCart(product);
+        }
+        addedUnits += desiredQty;
+      });
+
+      setCustomerName(customer.name);
+      setIsCustomerBookOpen(false);
+      setIsCartCustomerDropdownOpen(false);
+
+      if (addedUnits > 0) {
+        onShowToast?.(
+          skippedCount > 0
+            ? `${addedUnits} botol dari order terakhir ${customer.name} masuk keranjang (${skippedCount} item stok habis dilewati)`
+            : `${addedUnits} botol dari order terakhir ${customer.name} masuk keranjang`,
+          'success'
+        );
+        setIsCartSheetOpen(true);
+      } else {
+        onShowToast?.(`Semua item dari order terakhir ${customer.name} sedang habis stok`, 'error');
+      }
+    },
+    [products, onAddToCart, setCustomerName, onShowToast]
+  );
+
+  const handleStartEditCustomer = useCallback((customer?: CustomerSummary) => {
+    if (customer) {
+      setEditingCustomerKey(customer.key);
+      setEditCustName(customer.name);
+      setEditCustPhone(customer.phone || '');
+      setEditCustAddress(customer.address || '');
+      setEditCustNotes(customer.notes || '');
+    } else {
+      setEditingCustomerKey('__NEW__');
+      setEditCustName(customerBookQuery.trim() || '');
+      setEditCustPhone('');
+      setEditCustAddress('');
+      setEditCustNotes('');
+    }
+  }, [customerBookQuery]);
+
+  const handleSaveCustomerMeta = useCallback(() => {
+    const cleanName = editCustName.trim();
+    if (!cleanName) {
+      onShowToast?.('Nama pelanggan wajib diisi', 'error');
+      return;
+    }
+    CustomerBookService.saveMeta({
+      name: cleanName,
+      phone: editCustPhone,
+      address: editCustAddress,
+      notes: editCustNotes,
+    });
+    setCustomerMetaRevision((v) => v + 1);
+    setEditingCustomerKey(null);
+    onShowToast?.(`Data pelanggan "${cleanName}" tersimpan`, 'success');
+  }, [editCustName, editCustPhone, editCustAddress, editCustNotes, onShowToast]);
+
+  const handleDeleteCustomerMeta = useCallback(
+    (customer: CustomerSummary) => {
+      CustomerBookService.removeMeta(customer.key);
+      setCustomerMetaRevision((v) => v + 1);
+      if (editingCustomerKey === customer.key) {
+        setEditingCustomerKey(null);
+      }
+      onShowToast?.(`Catatan kontak "${customer.name}" dihapus`, 'info');
+    },
+    [editingCustomerKey, onShowToast]
+  );
+
+  const categories: string[] = useMemo(() => {
+    const base = ['ALL'];
+    if (bestsellerStats.count > 0) base.push('TERLARIS');
+    return [...base, ...presentCategories, 'Daftar Promo'];
+  }, [presentCategories, bestsellerStats.count]);
 
   const categoryCounts: Record<string, number> = useMemo(() => {
     const counts: Record<string, number> = {
       ALL: products.length,
+      TERLARIS: bestsellerStats.count,
       'Daftar Promo': availablePromos.length,
     };
     products.forEach((p) => {
@@ -742,7 +939,7 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
       counts[cat] = (counts[cat] || 0) + 1;
     });
     return counts;
-  }, [products, availablePromos.length]);
+  }, [products, availablePromos.length, bestsellerStats.count]);
 
   const cartQtyMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -754,7 +951,7 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
 
   const filteredProducts = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
-    return products.filter((p) => {
+    const list = products.filter((p) => {
       const skuUpper = String(p.sku || '').toUpperCase();
       const nameUpper = String(p.name || '').toUpperCase();
       if (
@@ -766,7 +963,11 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
         return false;
       }
       const cat = p.category || 'Belum dikategorikan';
-      if (selectedCategory !== 'ALL' && cat !== selectedCategory) return false;
+      if (selectedCategory === 'TERLARIS') {
+        if (!bestsellerStats.rankedSkus.has(skuUpper.trim())) return false;
+      } else if (selectedCategory !== 'ALL' && cat !== selectedCategory) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -774,7 +975,16 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
         cat.toLowerCase().includes(q)
       );
     });
-  }, [products, selectedCategory, deferredSearchQuery]);
+
+    if (selectedCategory === 'TERLARIS') {
+      return [...list].sort(
+        (a, b) =>
+          (bestsellerStats.skuQtyMap.get(String(b.sku || '').toUpperCase().trim()) || 0) -
+          (bestsellerStats.skuQtyMap.get(String(a.sku || '').toUpperCase().trim()) || 0)
+      );
+    }
+    return list;
+  }, [products, selectedCategory, deferredSearchQuery, bestsellerStats]);
 
   // Calculations preserved intact
   const regularItems = cart.filter((i) => i.price >= 0 && !String(i.sku || '').toUpperCase().includes('PROMO'));
@@ -1084,16 +1294,16 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
   };
 
   return (
-    <div className="pb-40 md:pb-24 max-w-7xl mx-auto space-y-4 sm:space-y-5">
-      {/* 1. RINGKASAN SHIFT HARI INI (Tanpa tombol Buka Keranjang duplikat) */}
+    <div className="pb-40 md:pb-24 max-w-7xl mx-auto space-y-3 sm:space-y-4">
+      {/* 1. RINGKASAN SHIFT HARI INI (Ringkas di HP agar katalog produk cepat terlihat) */}
       <Card
         id="pos-hero-section"
         variant="default"
-        className="rounded-2xl p-4 sm:p-5 border border-[var(--border)] shadow-xs space-y-3.5 gap-0 transition-colors"
+        className="rounded-2xl p-3 sm:p-5 border border-[var(--border)] shadow-xs space-y-2.5 sm:space-y-3.5 gap-0 transition-colors"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-[var(--muted)] font-medium">
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs text-[var(--muted)] font-medium">
               <span>Total Omset Hari Ini</span>
               <span aria-hidden="true">·</span>
               <span
@@ -1106,7 +1316,7 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
                 {isConnectedGas ? 'Live Google Sheets' : 'Mode Lokal'}
               </span>
             </div>
-            <p className="text-2xl sm:text-3xl font-extrabold font-display text-[var(--foreground)] tracking-tight mt-0.5 num-tabular">
+            <p className="text-xl sm:text-3xl font-extrabold font-display text-[var(--foreground)] tracking-tight mt-0.5 num-tabular">
               <SmartCountUp value={todayCount > 0 ? todayOmset : 0} formatter={formatRupiah} />
             </p>
             {!isConnectedGas && todayCount === 0 && (
@@ -1119,29 +1329,29 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
 
         {/* Sub-Metric Tiles */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2.5 sm:p-3">
-            <p className="text-[11px] font-medium text-[var(--muted)]">Estimasi Laba</p>
-            <p className="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-[var(--success)] mt-0.5 num-tabular">
+          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-medium text-[var(--muted)]">Estimasi Laba</p>
+            <p className="text-xs sm:text-base font-extrabold text-emerald-700 dark:text-[var(--success)] mt-0.5 num-tabular">
               <SmartCountUp value={todayCount > 0 ? todayMargin : 0} formatter={formatRupiah} />
             </p>
           </div>
 
-          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2.5 sm:p-3">
-            <p className="text-[11px] font-medium text-[var(--muted)]">Total Transaksi</p>
-            <p className="text-sm sm:text-base font-extrabold text-[var(--foreground)] mt-0.5 num-tabular">
+          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-medium text-[var(--muted)]">Total Transaksi</p>
+            <p className="text-xs sm:text-base font-extrabold text-[var(--foreground)] mt-0.5 num-tabular">
               <SmartCountUp value={todayCount} formatter={(v) => `${Math.round(v)} Nota`} />
             </p>
           </div>
 
-          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2.5 sm:p-3">
-            <p className="text-[11px] font-medium text-[var(--muted)] truncate">Botol Keluar (≥30rb)</p>
-            <p className="text-sm sm:text-base font-extrabold text-amber-700 dark:text-[var(--warning)] mt-0.5 num-tabular">
+          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-medium text-[var(--muted)] truncate">Botol Keluar (≥30rb)</p>
+            <p className="text-xs sm:text-base font-extrabold text-amber-700 dark:text-[var(--warning)] mt-0.5 num-tabular">
               <SmartCountUp value={todayCount > 0 ? computedFilteredBottleQty : 0} formatter={(v) => `${Math.round(v)} Botol`} />
             </p>
           </div>
 
-          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2.5 sm:p-3 flex flex-col justify-between">
-            <p className="text-[11px] font-medium text-[var(--muted)]">Status Kasir</p>
+          <div className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl p-2 sm:p-3 flex flex-col justify-between">
+            <p className="text-[10px] sm:text-[11px] font-medium text-[var(--muted)]">Status Kasir</p>
             <p className="text-xs sm:text-sm font-bold text-emerald-700 dark:text-[var(--success)] mt-0.5">
               Siap Melayani
             </p>
@@ -1149,9 +1359,35 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
         </div>
       </Card>
 
-      {/* 2. AKSI CEPAT KASIR (Tanpa duplikasi tombol Keranjang / Reseller) */}
+      {/* 2. AKSI CEPAT KASIR (Seragam min-h-[44px] & rounded-xl) */}
       <section className="-mx-3 px-3 sm:mx-0 sm:px-0">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar select-none">
+          <Button
+            variant="primary"
+            size="sm"
+            id="btn-open-paste-wa-order"
+            onPress={() => setIsPasteOrderOpen(true)}
+            className="rounded-xl px-3.5 py-2 whitespace-nowrap text-xs font-bold min-h-[44px] shrink-0"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            <span>Tempel Order WA</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onPress={() => setIsCustomerBookOpen(true)}
+            className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-3.5 py-2 whitespace-nowrap text-xs font-semibold text-[var(--foreground)] min-h-[44px] shrink-0"
+          >
+            <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Pelanggan</span>
+            {customerDirectory.length > 0 && (
+              <Chip size="sm" variant="soft" color="accent" className="text-[10px] font-bold rounded-md num-tabular">
+                <Chip.Label>{customerDirectory.length}</Chip.Label>
+              </Chip>
+            )}
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -1313,7 +1549,12 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
           <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar select-none">
             {categories.map((cat) => {
               const isSelected = selectedCategory === cat;
-              const label = cat === 'ALL' ? 'Semua Minuman' : cat;
+              const label =
+                cat === 'ALL'
+                  ? 'Semua Minuman'
+                  : cat === 'TERLARIS'
+                  ? 'Terlaris'
+                  : cat;
               const count = categoryCounts[cat] || 0;
 
               return (
@@ -1323,15 +1564,18 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
                   variant={isSelected ? 'primary' : 'outline'}
                   id={`cat-chip-${cat.replace(/[^a-zA-Z0-9]/g, '-')}`}
                   onPress={() => setSelectedCategory(cat)}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[40px] shrink-0 ${
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[44px] border shrink-0 ${
                     isSelected
-                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
-                      : 'bg-[var(--surface)] text-[var(--foreground)] border border-[var(--border)]'
+                      ? 'bg-[var(--accent)] text-[var(--accent-foreground)] border-transparent'
+                      : 'bg-[var(--surface)] text-[var(--foreground)] border-[var(--border)]'
                   }`}
                 >
+                  {cat === 'TERLARIS' && (
+                    <Flame className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-white' : 'text-amber-600 dark:text-[var(--warning)]'}`} />
+                  )}
                   <span>{label}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-md font-bold num-tabular ${
+                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold num-tabular ${
                       isSelected
                         ? 'bg-white/20 text-white'
                         : 'bg-[var(--surface-secondary)] text-[var(--muted)]'
@@ -1775,9 +2019,9 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
                       variant="outline"
                       onPress={() => setIsCartSheetOpen(false)}
                       aria-label="Tutup keranjang"
-                      className="min-w-[44px] min-h-[44px] -mr-1 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-4 h-4 m-0" />
                     </Button>
                   </div>
                 </div>
@@ -1852,8 +2096,20 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
                     </div>
                     <p className="text-sm font-bold text-[var(--foreground)]">Keranjang kosong</p>
                     <p className="text-xs text-[var(--muted)]">
-                      Tambahkan minuman dari katalog kasir untuk mulai transaksi.
+                      Tambahkan minuman dari katalog kasir atau tempel teks pesanan WA.
                     </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onPress={() => {
+                        setIsCartSheetOpen(false);
+                        setIsPasteOrderOpen(true);
+                      }}
+                      className="mt-2 min-h-[44px] px-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)]"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Tempel Order WA</span>
+                    </Button>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1884,6 +2140,103 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
                     </p>
                   </div>
                 )}
+
+                {/* Pelanggan Langganan (Autocomplete Cepat langsung terlihat) */}
+                <div className="p-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)] space-y-2 relative">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="cart-customer-autocomplete"
+                      className="text-[11px] font-bold text-[var(--muted)] uppercase tracking-wider flex items-center gap-1.5"
+                    >
+                      <User className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Pelanggan Langganan</span>
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onPress={() => setIsCustomerBookOpen(true)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[11px] font-bold text-[var(--foreground)]"
+                    >
+                      <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Buku</span>
+                    </Button>
+                  </div>
+
+                  <div className="relative">
+                    <Input
+                      fullWidth
+                      type="text"
+                      id="cart-customer-autocomplete"
+                      value={customerName}
+                      onFocus={() => setIsCartCustomerDropdownOpen(true)}
+                      onBlur={() => {
+                        window.setTimeout(() => setIsCartCustomerDropdownOpen(false), 160);
+                      }}
+                      onChange={(e) => {
+                        setCustomerName(e.target.value);
+                        setIsCartCustomerDropdownOpen(true);
+                      }}
+                      placeholder="Ketik nama pelanggan / meja / catatan..."
+                      className="pl-3 pr-9 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs sm:text-sm text-[var(--foreground)] min-h-[44px]"
+                    />
+                    {customerName && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setCustomerName('')}
+                        aria-label="Hapus nama pelanggan"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {isCartCustomerDropdownOpen && matchingCartCustomers.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--separator)] max-h-44 overflow-y-auto shadow-md">
+                      {matchingCartCustomers.map((cust) => (
+                        <button
+                          key={cust.key}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setCustomerName(cust.name);
+                            setIsCartCustomerDropdownOpen(false);
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-[var(--surface-secondary)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[var(--foreground)] truncate">{cust.name}</p>
+                            <p className="text-[10px] text-[var(--muted)] truncate">
+                              {cust.orderCount}x order · {formatRupiah(cust.totalSpent)}
+                              {cust.phone ? ` · ${cust.phone}` : ''}
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-bold text-[var(--accent)] shrink-0">Pilih</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedCustomerSummary && (
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                      <span className="text-[var(--muted)] truncate">
+                        {selectedCustomerSummary.orderCount}x order · Total {formatRupiah(selectedCustomerSummary.totalSpent)}
+                      </span>
+                      {selectedCustomerSummary.lastItems.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onPress={() => handleReorderCustomerLastItems(selectedCustomerSummary)}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] text-[11px] font-bold shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Ulangi Order</span>
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Bagian Lipat "Opsi lainnya" (Collapsed secara default) */}
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)] overflow-hidden">
@@ -2371,6 +2724,265 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
           </Drawer.Content>
         </Drawer.Backdrop>
 
+      {/* Modal Buku Pelanggan Langganan */}
+      <Modal.Backdrop
+        isOpen={isCustomerBookOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsCustomerBookOpen(false);
+            setEditingCustomerKey(null);
+          }
+        }}
+        variant="opaque"
+      >
+        <Modal.Container placement="auto" size="md" className="p-0 sm:p-4">
+          <Modal.Dialog
+            aria-label="Buku Pelanggan Langganan"
+            className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] w-full flex flex-col"
+          >
+            <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
+            <Modal.Header className="px-4 sm:px-5 py-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <Modal.Heading className="text-sm sm:text-base font-extrabold text-[var(--foreground)] truncate">
+                    Buku Pelanggan ({customerDirectory.length})
+                  </Modal.Heading>
+                  <p className="text-[11px] text-[var(--muted)] truncate">
+                    Otomatis dari riwayat nota &amp; kontak tersimpan
+                  </p>
+                </div>
+              </div>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  setIsCustomerBookOpen(false);
+                  setEditingCustomerKey(null);
+                }}
+                aria-label="Tutup buku pelanggan"
+                className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] shrink-0"
+              >
+                <X className="w-4 h-4 m-0" />
+              </Button>
+            </Modal.Header>
+
+            <Modal.Body className="!mt-0 flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3">
+              {/* Cari + Tambah Pelanggan */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none z-10" />
+                  <Input
+                    fullWidth
+                    type="text"
+                    value={customerBookQuery}
+                    onChange={(e) => setCustomerBookQuery(e.target.value)}
+                    placeholder="Cari nama, WA, atau alamat..."
+                    className="pl-9 pr-3 py-2 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl text-xs sm:text-sm text-[var(--foreground)] min-h-[44px]"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onPress={() => handleStartEditCustomer()}
+                  className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border border-transparent shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah</span>
+                </Button>
+              </div>
+
+              {/* Form Tambah / Edit Kontak Pelanggan */}
+              {editingCustomerKey && (
+                <div className="p-3.5 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-[var(--foreground)]">
+                      {editingCustomerKey === '__NEW__' ? 'Tambah Pelanggan Baru' : 'Edit Info Kontak Pelanggan'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCustomerKey(null)}
+                      className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    <Input
+                      fullWidth
+                      type="text"
+                      value={editCustName}
+                      onChange={(e) => setEditCustName(e.target.value)}
+                      placeholder="Nama pelanggan / panggilan (wajib)"
+                      className="px-3 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--foreground)] min-h-[42px]"
+                    />
+                    <Input
+                      fullWidth
+                      type="tel"
+                      value={editCustPhone}
+                      onChange={(e) => setEditCustPhone(e.target.value)}
+                      placeholder="No. WhatsApp (opsional)"
+                      className="px-3 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--foreground)] min-h-[42px]"
+                    />
+                    <Input
+                      fullWidth
+                      type="text"
+                      value={editCustAddress}
+                      onChange={(e) => setEditCustAddress(e.target.value)}
+                      placeholder="Alamat / patokan antar (opsional)"
+                      className="px-3 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--foreground)] min-h-[42px]"
+                    />
+                    <Input
+                      fullWidth
+                      type="text"
+                      value={editCustNotes}
+                      onChange={(e) => setEditCustNotes(e.target.value)}
+                      placeholder="Catatan kebiasaan (mis: tanpa es, reseller)"
+                      className="px-3 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--foreground)] min-h-[42px]"
+                    />
+                  </div>
+                  <Button
+                    fullWidth
+                    size="sm"
+                    variant="primary"
+                    onPress={handleSaveCustomerMeta}
+                    className="min-h-[44px] rounded-xl text-xs font-bold"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Simpan Kontak Pelanggan</span>
+                  </Button>
+                </div>
+              )}
+
+              {/* Daftar Pelanggan */}
+              {filteredCustomers.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <Users className="w-8 h-8 text-[var(--muted)] mx-auto opacity-60" />
+                  <p className="text-sm font-bold text-[var(--foreground)]">
+                    {customerDirectory.length === 0 ? 'Belum ada pelanggan tercatat' : 'Pelanggan tidak ditemukan'}
+                  </p>
+                  <p className="text-xs text-[var(--muted)]">
+                    Isi nama pelanggan saat checkout atau tekan tombol Tambah di atas.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredCustomers.map((cust) => {
+                    const lastItemsPreview = cust.lastItems
+                      .slice(0, 3)
+                      .map((i) => `${i.qty}x ${i.name}`)
+                      .join(', ');
+                    return (
+                      <div
+                        key={cust.key}
+                        className="p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h4 className="text-sm font-extrabold text-[var(--foreground)] truncate">{cust.name}</h4>
+                              {cust.orderCount > 0 && (
+                                <Chip size="sm" variant="soft" color="accent" className="text-[10px] font-bold rounded-md num-tabular">
+                                  <Chip.Label>{cust.orderCount}x order</Chip.Label>
+                                </Chip>
+                              )}
+                            </div>
+                            <p className="text-xs font-mono font-bold text-emerald-700 dark:text-[var(--success)] mt-0.5 num-tabular">
+                              Total belanja: {formatRupiah(cust.totalSpent)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                              isIconOnly
+                              size="sm"
+                              variant="outline"
+                              onPress={() => handleStartEditCustomer(cust)}
+                              aria-label={`Edit ${cust.name}`}
+                              className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)]"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 m-0" />
+                            </Button>
+                            {(cust.phone || cust.address || cust.notes || cust.orderCount === 0) && (
+                              <Button
+                                isIconOnly
+                                size="sm"
+                                variant="outline"
+                                onPress={() => handleDeleteCustomerMeta(cust)}
+                                aria-label={`Hapus kontak ${cust.name}`}
+                                className="w-9 h-9 min-w-[36px] min-h-[36px] p-0 rounded-lg bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-[var(--danger)]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 m-0" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        {(cust.phone || cust.address || cust.notes) && (
+                          <div className="text-[11px] text-[var(--muted)] space-y-0.5">
+                            {cust.phone && (
+                              <p className="flex items-center gap-1.5">
+                                <Phone className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                                <span className="font-mono">{cust.phone}</span>
+                              </p>
+                            )}
+                            {cust.address && (
+                              <p className="flex items-center gap-1.5">
+                                <MapPin className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                                <span>{cust.address}</span>
+                              </p>
+                            )}
+                            {cust.notes && <p className="italic">Catatan: {cust.notes}</p>}
+                          </div>
+                        )}
+
+                        {lastItemsPreview && (
+                          <div className="p-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] text-[var(--muted)]">
+                            <span className="font-bold text-[var(--foreground)]">Order terakhir</span>
+                            {cust.lastOrderDate ? ` (${cust.lastOrderDate})` : ''}: {lastItemsPreview}
+                            {cust.lastItems.length > 3 ? ` +${cust.lastItems.length - 3} item` : ''}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <Button
+                            fullWidth
+                            size="sm"
+                            variant="outline"
+                            onPress={() => {
+                              setCustomerName(cust.name);
+                              setIsCustomerBookOpen(false);
+                              onShowToast?.(`Pelanggan "${cust.name}" dipilih`, 'info');
+                            }}
+                            className="min-h-[44px] rounded-xl text-xs font-bold bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)]"
+                          >
+                            <User className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Pilih Nama</span>
+                          </Button>
+                          <Button
+                            fullWidth
+                            size="sm"
+                            variant="primary"
+                            isDisabled={cust.lastItems.length === 0}
+                            onPress={() => handleReorderCustomerLastItems(cust)}
+                            className="min-h-[44px] rounded-xl text-xs font-bold border border-transparent"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Muat Order Terakhir</span>
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+
       {/* Dialog Konfirmasi Kosongkan Keranjang */}
       <AppConfirmDialog
         isOpen={showClearCartConfirm}
@@ -2402,6 +3014,22 @@ export const PosRegisterView: React.FC<PosRegisterViewProps> = ({
           setPromoCode?.('');
           setPromoName?.('');
         }}
+      />
+
+      {/* Tempel Pesanan WhatsApp Modal */}
+      <PasteOrderModal
+        isOpen={isPasteOrderOpen}
+        products={products}
+        isRedPriceMode={isRedPriceMode}
+        onClose={() => setIsPasteOrderOpen(false)}
+        onImportToCart={(payload) => {
+          onImportOrderToCart?.(payload);
+          setIsCartSheetOpen(true);
+        }}
+        onCreateReceiptDirect={async (payload) => {
+          await onCreateOrderReceiptDirect?.(payload);
+        }}
+        onShowToast={onShowToast}
       />
     </div>
   );

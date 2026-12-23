@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, Modal } from '@heroui/react';
-import { AlertTriangle, Trash2, Info } from 'lucide-react';
+import { AlertTriangle, Trash2, Info, X } from 'lucide-react';
 import { useOverlayHistory } from '../utils/useOverlayHistory';
 
 export interface AppConfirmDialogProps {
@@ -54,7 +54,7 @@ export const AppConfirmDialog: React.FC<AppConfirmDialogProps> = ({
 
             {/* Header */}
             <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] flex-row items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1 pr-10">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <Modal.Icon className={`w-9 h-9 rounded-xl border ${iconBoxClasses}`}>
                   <Icon className="w-4 h-4" />
                 </Modal.Icon>
@@ -65,11 +65,17 @@ export const AppConfirmDialog: React.FC<AppConfirmDialogProps> = ({
                   {title}
                 </Modal.Heading>
               </div>
-              <Modal.CloseTrigger
-                aria-label="Tutup dialog"
+              <Button
+                isIconOnly
+                size="sm"
+                variant="outline"
                 isDisabled={isProcessing}
-                className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-              />
+                onPress={onCancel}
+                aria-label="Tutup dialog"
+                className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+              >
+                <X className="w-4 h-4 m-0" />
+              </Button>
             </Modal.Header>
 
             {/* Body */}

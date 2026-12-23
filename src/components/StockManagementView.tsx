@@ -16,7 +16,11 @@ import {
   ShieldCheck,
   AlertTriangle,
   Clock,
-  Sparkles
+  Sparkles,
+  CheckCircle2,
+  Minus,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { Product, BarangMasukRecord, StockAuditRecord } from '../types';
 import { formatRupiah, StorageService } from '../services/storageService';
@@ -35,8 +39,9 @@ interface StockManagementViewProps {
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
-type TabType = 'PRODUCTS' | 'BARANG_MASUK' | 'AUDIT_LOG';
+type TabType = 'PRODUCTS' | 'OPNAME' | 'BARANG_MASUK' | 'AUDIT_LOG';
 type StockFilterType = 'ALL' | 'OUT_OF_STOCK' | 'LOW_STOCK' | 'NORMAL';
+type OpnameFilterType = 'ALL' | 'UNCOUNTED' | 'DIFF' | 'MATCH';
 type SortOptionType = 'NAME_ASC' | 'STOCK_ASC' | 'STOCK_DESC' | 'PRICE_DESC' | 'ASSET_DESC';
 
 const CORRECTION_REASONS = [
@@ -303,6 +308,15 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
   const [isSubmittingCorrection, setIsSubmittingCorrection] = useState(false);
   const [correctionFeedback, setCorrectionFeedback] = useState<{ message: string; type: 'success' | 'error' | 'warning' } | null>(null);
 
+  // Bulk Fast Opname tab state (productId -> physical count string; absent/empty = belum dihitung)
+  const [opnameCounts, setOpnameCounts] = useState<Record<string, string>>({});
+  const [opnameSearch, setOpnameSearch] = useState('');
+  const [opnameCategory, setOpnameCategory] = useState('ALL');
+  const [opnameFilter, setOpnameFilter] = useState<OpnameFilterType>('ALL');
+  const [opnameNotes, setOpnameNotes] = useState('Stok Opname Cepat');
+  const [isSavingBulkOpname, setIsSavingBulkOpname] = useState(false);
+  const [opnameSaveProgress, setOpnameSaveProgress] = useState<{ done: number; total: number } | null>(null);
+
   // New product modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newSku, setNewSku] = useState('');
@@ -461,6 +475,185 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
 
     return { totalBottles, totalAssetCost, totalPotentialRevenue, potentialProfit };
   }, [products]);
+
+  // Valid inventory products for rapid Opname
+  const opnameBaseProducts = useMemo(() => {
+    return products
+      .filter((p) => {
+        const skuUpper = String(p.sku || '').toUpperCase();
+        const nameUpper = String(p.name || '').toUpperCase();
+        return (
+          !skuUpper.includes('PROMO') &&
+          !nameUpper.includes('PROMO') &&
+          !nameUpper.includes('POTONGAN') &&
+          p.category !== 'PROMO'
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [products]);
+
+  const opnameSummary = useMemo(() => {
+    let counted = 0;
+    let diffItems = 0;
+    let matchItems = 0;
+    let netUnitDiff = 0;
+    let netValueDiff = 0;
+    const changed: Array<{ product: Product; physical: number; delta: number }> = [];
+
+    opnameBaseProducts.forEach((p) => {
+      const raw = opnameCounts[p.id];
+      if (raw === undefined || raw === '') return;
+      const parsed = Math.max(0, parseInt(raw, 10) || 0);
+      counted += 1;
+      const delta = parsed - p.stock;
+      if (delta === 0) {
+        matchItems += 1;
+      } else {
+        diffItems += 1;
+        netUnitDiff += delta;
+        netValueDiff += delta * (p.cost || 0);
+        changed.push({ product: p, physical: parsed, delta });
+      }
+    });
+
+    return {
+      total: opnameBaseProducts.length,
+      counted,
+      uncounted: Math.max(0, opnameBaseProducts.length - counted),
+      diffItems,
+      matchItems,
+      netUnitDiff,
+      netValueDiff,
+      changed,
+    };
+  }, [opnameBaseProducts, opnameCounts]);
+
+  const opnameFilteredProducts = useMemo(() => {
+    const q = opnameSearch.trim().toLowerCase();
+    return opnameBaseProducts.filter((p) => {
+      if (opnameCategory !== 'ALL' && p.category !== opnameCategory) return false;
+      const raw = opnameCounts[p.id];
+      const isCounted = raw !== undefined && raw !== '';
+      const delta = isCounted ? Math.max(0, parseInt(raw, 10) || 0) - p.stock : null;
+
+      if (opnameFilter === 'UNCOUNTED' && isCounted) return false;
+      if (opnameFilter === 'DIFF' && (!isCounted || delta === 0)) return false;
+      if (opnameFilter === 'MATCH' && (!isCounted || delta !== 0)) return false;
+
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.category && p.category.toLowerCase().includes(q))
+      );
+    });
+  }, [opnameBaseProducts, opnameCategory, opnameCounts, opnameFilter, opnameSearch]);
+
+  const handleSetOpnameCount = useCallback((productId: string, value: string) => {
+    const clean = value === '' ? '' : String(Math.max(0, parseInt(value.replace(/\D/g, ''), 10) || 0));
+    setOpnameCounts((prev) => {
+      if (clean === '') {
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      }
+      return { ...prev, [productId]: clean };
+    });
+  }, []);
+
+  const handleStepOpnameCount = useCallback((product: Product, step: number) => {
+    setOpnameCounts((prev) => {
+      const currentRaw = prev[product.id];
+      const base = currentRaw === undefined || currentRaw === '' ? product.stock : Math.max(0, parseInt(currentRaw, 10) || 0);
+      const nextVal = Math.max(0, base + step);
+      return { ...prev, [product.id]: String(nextVal) };
+    });
+  }, []);
+
+  const handleSetAllVisibleMatch = useCallback(() => {
+    setOpnameCounts((prev) => {
+      const next = { ...prev };
+      opnameFilteredProducts.forEach((p) => {
+        if (next[p.id] === undefined || next[p.id] === '') {
+          next[p.id] = String(Math.max(0, p.stock));
+        }
+      });
+      return next;
+    });
+    showToast?.('Semua item yang belum dihitung diset klop dengan stok sistem', 'info');
+  }, [opnameFilteredProducts, showToast]);
+
+  const handleSaveBulkOpname = useCallback(async () => {
+    if (opnameSummary.changed.length === 0 || isSavingBulkOpname) return;
+
+    const total = opnameSummary.changed.length;
+    setIsSavingBulkOpname(true);
+    setOpnameSaveProgress({ done: 0, total });
+
+    let succeeded = 0;
+    const failedSkus: string[] = [];
+    const savedIds: string[] = [];
+
+    for (let i = 0; i < total; i++) {
+      const { product, physical, delta } = opnameSummary.changed[i];
+      try {
+        const res = await GasApiService.adjustStock({
+          sku: product.sku,
+          name: product.name,
+          delta,
+          cost: product.cost || 0,
+          reason: 'Selisih Hitung Opname Fisik',
+          notes: opnameNotes.trim() || 'Stok Opname Cepat',
+        });
+
+        if (res && res.success) {
+          StorageService.addStockAuditLog({
+            sku: product.sku,
+            productName: product.name,
+            action: 'KOREKSI_STOK',
+            details: `Opname Cepat: Fisik ${physical} vs Sistem ${product.stock} (Selisih ${delta >= 0 ? '+' : ''}${delta} btl, Nilai: ${formatRupiah(Math.abs(delta * (product.cost || 0)))})`,
+            oldValue: product.stock,
+            newValue: physical,
+            source: 'GOOGLE_SHEETS',
+            operator: 'Admin',
+          });
+          StorageService.updateProductStock(product.sku, physical, true);
+          onUpdateStock(product.id, physical);
+          succeeded += 1;
+          savedIds.push(product.id);
+        } else {
+          failedSkus.push(product.sku);
+        }
+      } catch {
+        failedSkus.push(product.sku);
+      }
+      setOpnameSaveProgress({ done: i + 1, total });
+    }
+
+    if (savedIds.length > 0) {
+      setOpnameCounts((prev) => {
+        const next = { ...prev };
+        savedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+    }
+
+    reloadLocalData();
+    setIsSavingBulkOpname(false);
+    setOpnameSaveProgress(null);
+
+    if (succeeded > 0) {
+      onSyncSpreadsheet?.();
+    }
+
+    if (failedSkus.length === 0) {
+      showToast?.(`✓ Opname selesai! ${succeeded} SKU berhasil disesuaikan ke Google Sheets`, 'success');
+    } else if (succeeded > 0) {
+      showToast?.(`${succeeded} SKU tersimpan, ${failedSkus.length} gagal (${failedSkus.slice(0, 3).join(', ')})`, 'info');
+    } else {
+      showToast?.(`Gagal menyimpan opname (${failedSkus.length} SKU gagal)`, 'error');
+    }
+  }, [opnameSummary.changed, isSavingBulkOpname, opnameNotes, onUpdateStock, onSyncSpreadsheet, showToast]);
 
   // Helper: Generate SKU pattern
   const handleAutoGenerateSku = () => {
@@ -942,12 +1135,13 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
         </Card>
       </div>
 
-      {/* Main Tab Switcher (Katalog, Riwayat Masuk, Audit Log) */}
+      {/* Main Tab Switcher (Katalog, Stok Opname, Riwayat Masuk, Audit Log) */}
       <Card className="bg-[var(--surface)] rounded-2xl p-1.5 gap-1 border border-[var(--border)] shadow-none flex flex-row items-center overflow-x-auto no-scrollbar">
         {([
-          { id: 'PRODUCTS', icon: Layers, label: `Katalog & Stok (${filteredProducts.length})` },
-          { id: 'BARANG_MASUK', icon: History, label: `Riwayat Masuk (${barangMasukList.length})` },
-          { id: 'AUDIT_LOG', icon: ClipboardList, label: `Audit Log (${auditLogs.length})` },
+          { id: 'PRODUCTS', icon: Layers, label: `Katalog (${filteredProducts.length})` },
+          { id: 'OPNAME', icon: Scale, label: opnameSummary.diffItems > 0 ? `Opname (${opnameSummary.diffItems}!)` : 'Stok Opname' },
+          { id: 'BARANG_MASUK', icon: History, label: `Riwayat (${barangMasukList.length})` },
+          { id: 'AUDIT_LOG', icon: ClipboardList, label: `Audit (${auditLogs.length})` },
         ] as const).map((tab) => {
           const Icon = tab.icon;
           const isSelected = activeTab === tab.id;
@@ -1036,12 +1230,12 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                 size="sm"
                 variant={stockStatusFilter === 'ALL' ? 'primary' : 'outline'}
                 onPress={() => setStockStatusFilter('ALL')}
-                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[38px] px-3 ${
-                  stockStatusFilter === 'ALL' ? '' : 'bg-[var(--surface-secondary)] text-[var(--foreground)] border-[var(--border)]'
+                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[40px] px-3 border ${
+                  stockStatusFilter === 'ALL' ? 'border-transparent' : 'bg-[var(--surface-secondary)] text-[var(--foreground)] border-[var(--border)]'
                 }`}
               >
                 <span>Semua</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${stockStatusFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]'}`}>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${stockStatusFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]'}`}>
                   {stockCounts.all}
                 </span>
               </Button>
@@ -1050,12 +1244,12 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                 size="sm"
                 variant={stockStatusFilter === 'OUT_OF_STOCK' ? 'danger' : 'outline'}
                 onPress={() => setStockStatusFilter('OUT_OF_STOCK')}
-                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[38px] px-3 ${
-                  stockStatusFilter === 'OUT_OF_STOCK' ? '' : 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/35'
+                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[40px] px-3 border ${
+                  stockStatusFilter === 'OUT_OF_STOCK' ? 'border-transparent' : 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/35'
                 }`}
               >
                 <span>Habis (0)</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${stockStatusFilter === 'OUT_OF_STOCK' ? 'bg-white/20 text-white' : 'bg-[var(--surface)]/70 text-[var(--danger)]'}`}>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${stockStatusFilter === 'OUT_OF_STOCK' ? 'bg-white/20 text-white' : 'bg-[var(--surface)]/70 text-[var(--danger)]'}`}>
                   {stockCounts.outOfStock}
                 </span>
               </Button>
@@ -1064,14 +1258,14 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                 size="sm"
                 variant="outline"
                 onPress={() => setStockStatusFilter('LOW_STOCK')}
-                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[38px] px-3 ${
+                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[40px] px-3 border ${
                   stockStatusFilter === 'LOW_STOCK'
                     ? 'bg-[var(--warning)] text-[var(--warning-foreground)] border-[var(--warning)]'
                     : 'bg-[var(--warning-soft)] text-amber-700 dark:text-[var(--warning)] border-[var(--warning)]/35'
                 }`}
               >
                 <span>Menipis (1–4)</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${stockStatusFilter === 'LOW_STOCK' ? 'bg-black/15 text-[var(--warning-foreground)]' : 'bg-[var(--surface)]/70 text-amber-700 dark:text-[var(--warning)]'}`}>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${stockStatusFilter === 'LOW_STOCK' ? 'bg-black/15 text-[var(--warning-foreground)]' : 'bg-[var(--surface)]/70 text-amber-700 dark:text-[var(--warning)]'}`}>
                   {stockCounts.lowStock}
                 </span>
               </Button>
@@ -1080,14 +1274,14 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                 size="sm"
                 variant="outline"
                 onPress={() => setStockStatusFilter('NORMAL')}
-                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[38px] px-3 ${
+                className={`rounded-xl text-xs font-bold whitespace-nowrap min-h-[40px] px-3 border ${
                   stockStatusFilter === 'NORMAL'
                     ? 'bg-[var(--success)] text-[var(--success-foreground)] border-[var(--success)]'
                     : 'bg-[var(--success-soft)] text-emerald-700 dark:text-[var(--success)] border-[var(--success)]/35'
                 }`}
               >
                 <span>Normal (≥5)</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${stockStatusFilter === 'NORMAL' ? 'bg-black/15 text-[var(--success-foreground)]' : 'bg-[var(--surface)]/70 text-emerald-700 dark:text-[var(--success)]'}`}>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${stockStatusFilter === 'NORMAL' ? 'bg-black/15 text-[var(--success-foreground)]' : 'bg-[var(--surface)]/70 text-emerald-700 dark:text-[var(--success)]'}`}>
                   {stockCounts.normal}
                 </span>
               </Button>
@@ -1101,9 +1295,9 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                   size="sm"
                   variant={selectedCategory === cat ? 'primary' : 'outline'}
                   onPress={() => setSelectedCategory(cat)}
-                  className={`px-3.5 rounded-full text-xs font-semibold whitespace-nowrap min-h-[36px] ${
+                  className={`px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[40px] border shrink-0 ${
                     selectedCategory === cat
-                      ? ''
+                      ? 'border-transparent'
                       : 'bg-[var(--surface-secondary)] text-[var(--muted)] hover:text-[var(--foreground)] border-[var(--border)]'
                   }`}
                 >
@@ -1450,6 +1644,289 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
       )}
 
       {/* ========================================================================= */}
+      {/* TAB 4: STOK OPNAME CEPAT (HITUNG FISIK & SELISIH)                         */}
+      {/* ========================================================================= */}
+      {activeTab === 'OPNAME' && (
+        <div className="space-y-3 pb-28">
+          <Card className="bg-[var(--surface)] rounded-2xl p-3.5 sm:p-4 gap-3 border border-[var(--border)] shadow-none">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[var(--foreground)] flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Stok Opname Cepat</span>
+                </h3>
+                <p className="text-xs text-[var(--muted)] mt-0.5">
+                  Isi jumlah botol fisik di rak. Hanya SKU yang memiliki selisih yang akan dikirim ke LOG_BARANG_MASUK.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={handleSetAllVisibleMatch}
+                  isDisabled={isSavingBulkOpname || opnameFilteredProducts.length === 0}
+                  className="min-h-[44px] px-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-[var(--success)]" />
+                  <span>Set Semua Klop</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setOpnameCounts({})}
+                  isDisabled={isSavingBulkOpname || opnameSummary.counted === 0}
+                  className="min-h-[44px] px-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[var(--muted)]" />
+                  <span>Reset</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* Search & Category */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none z-10" />
+                <Input
+                  type="text"
+                  fullWidth
+                  variant="secondary"
+                  value={opnameSearch}
+                  onChange={(e) => setOpnameSearch(e.target.value)}
+                  placeholder="Cari SKU atau nama produk untuk dihitung..."
+                  className="w-full pl-10 pr-4 py-2 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl text-sm text-[var(--foreground)] min-h-[44px]"
+                />
+              </div>
+              <select
+                value={opnameCategory}
+                onChange={(e) => setOpnameCategory(e.target.value)}
+                aria-label="Filter kategori opname"
+                className="px-3 py-2 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl text-xs font-semibold text-[var(--foreground)] min-h-[44px] cursor-pointer"
+              >
+                <option value="ALL">Semua Kategori</option>
+                {presentCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Opname Filter Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              {([
+                { id: 'ALL', label: `Semua (${opnameSummary.total})` },
+                { id: 'UNCOUNTED', label: `Belum Dihitung (${opnameSummary.uncounted})` },
+                { id: 'DIFF', label: `Ada Selisih (${opnameSummary.diffItems})` },
+                { id: 'MATCH', label: `Klop (${opnameSummary.matchItems})` },
+              ] as const).map((chip) => {
+                const active = opnameFilter === chip.id;
+                return (
+                  <Button
+                    key={chip.id}
+                    size="sm"
+                    variant={active ? 'primary' : 'outline'}
+                    onPress={() => setOpnameFilter(chip.id)}
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border ${
+                      active
+                        ? 'border-transparent'
+                        : 'bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--foreground)]'
+                    }`}
+                  >
+                    {chip.label}
+                  </Button>
+                );
+              })}
+            </div>
+
+            {/* Catatan batch opname */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <label htmlFor="opname-batch-notes" className="text-[11px] font-bold text-[var(--muted)] uppercase tracking-wider shrink-0">
+                Catatan:
+              </label>
+              <Input
+                id="opname-batch-notes"
+                type="text"
+                fullWidth
+                value={opnameNotes}
+                onChange={(e) => setOpnameNotes(e.target.value)}
+                placeholder="Mis: Opname akhir shift malam"
+                className="px-3 py-2 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl text-xs text-[var(--foreground)] min-h-[40px]"
+              />
+            </div>
+          </Card>
+
+          {/* List Item Hitung Fisik */}
+          {opnameFilteredProducts.length === 0 ? (
+            <Card className="bg-[var(--surface)] rounded-2xl p-10 text-center border border-[var(--border)] shadow-none">
+              <Scale className="w-8 h-8 mx-auto mb-2 text-[var(--muted)] opacity-60" />
+              <p className="text-sm font-bold text-[var(--foreground)]">Tidak ada produk di filter ini</p>
+              <p className="text-xs text-[var(--muted)] mt-1">Ubah pencarian atau pilih filter &quot;Semua&quot;.</p>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {opnameFilteredProducts.map((p) => {
+                const raw = opnameCounts[p.id];
+                const isCounted = raw !== undefined && raw !== '';
+                const physical = isCounted ? Math.max(0, parseInt(raw, 10) || 0) : null;
+                const delta = physical !== null ? physical - p.stock : null;
+                const valueDiff = delta !== null ? delta * (p.cost || 0) : 0;
+
+                return (
+                  <Card
+                    key={p.id}
+                    className={`rounded-2xl p-3.5 gap-2.5 border shadow-none transition-colors ${
+                      delta === null
+                        ? 'bg-[var(--surface)] border-[var(--border)]'
+                        : delta === 0
+                        ? 'bg-[var(--success-soft)]/45 border-[var(--success)]/35'
+                        : 'bg-[var(--warning-soft)]/50 border-[var(--warning)]/45'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10px] font-extrabold text-[var(--accent)] bg-[var(--accent-soft)] px-1.5 py-0.5 rounded">
+                            {p.sku}
+                          </span>
+                          <span className="text-[10px] text-[var(--muted)] font-semibold">{p.category}</span>
+                        </div>
+                        <h4 className="text-sm font-extrabold text-[var(--foreground)] leading-snug mt-1">
+                          {p.name}
+                        </h4>
+                        <p className="text-xs text-[var(--muted)] mt-0.5">
+                          Stok sistem: <strong className="font-mono text-[var(--foreground)]">{p.stock}</strong> btl
+                          {p.cost > 0 ? ` · HPP ${formatRupiah(p.cost)}` : ''}
+                        </p>
+                      </div>
+
+                      {delta !== null ? (
+                        <Chip
+                          size="sm"
+                          variant="soft"
+                          color={delta === 0 ? 'success' : delta > 0 ? 'accent' : 'danger'}
+                          className="font-mono font-extrabold shrink-0 border border-[var(--border)]"
+                        >
+                          <Chip.Label className={delta === 0 ? 'text-emerald-700 dark:text-[var(--success)]' : ''}>
+                            {delta === 0 ? 'KLOP' : `${delta > 0 ? '+' : ''}${delta}`}
+                          </Chip.Label>
+                        </Chip>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-[var(--muted)] bg-[var(--surface-secondary)] px-2 py-0.5 rounded-md border border-[var(--border)] shrink-0">
+                          Belum dihitung
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--separator)]">
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="outline"
+                          onPress={() => handleStepOpnameCount(p, -1)}
+                          aria-label={`Kurangi fisik ${p.name}`}
+                          className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)]"
+                        >
+                          <Minus className="w-4 h-4 m-0" />
+                        </Button>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={raw ?? ''}
+                          onChange={(e) => handleSetOpnameCount(p.id, e.target.value)}
+                          placeholder={String(p.stock)}
+                          aria-label={`Stok fisik ${p.name}`}
+                          className="w-20 h-11 px-2 text-center bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl font-mono text-sm font-extrabold text-[var(--foreground)] focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="primary"
+                          onPress={() => handleStepOpnameCount(p, 1)}
+                          aria-label={`Tambah fisik ${p.name}`}
+                          className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 rounded-xl border border-transparent"
+                        >
+                          <Plus className="w-4 h-4 m-0" />
+                        </Button>
+                      </div>
+
+                      <div className="text-right min-w-0">
+                        {delta !== null && delta !== 0 ? (
+                          <p className={`text-xs font-mono font-extrabold num-tabular ${delta > 0 ? 'text-emerald-700 dark:text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+                            {valueDiff > 0 ? '+' : ''}{formatRupiah(valueDiff)}
+                          </p>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onPress={() => handleSetOpnameCount(p.id, String(Math.max(0, p.stock)))}
+                            className="min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--foreground)]"
+                          >
+                            {delta === 0 ? 'Klop ✓' : 'Klop'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sticky Bottom Summary Bar untuk Simpan Opname */}
+          <div className="fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px)+8px)] md:bottom-5 left-3 right-3 max-w-4xl mx-auto z-30 no-print">
+            <Card className="bg-[var(--overlay)] border border-[var(--border)] rounded-2xl p-3 sm:p-3.5 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center justify-between sm:justify-start gap-4 text-xs min-w-0">
+                <div>
+                  <p className="text-[10px] font-bold text-[var(--muted)] uppercase">Dihitung</p>
+                  <p className="font-mono font-extrabold text-[var(--foreground)] num-tabular">
+                    {opnameSummary.counted}/{opnameSummary.total} SKU
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-[var(--muted)] uppercase">Selisih</p>
+                  <p className={`font-mono font-extrabold num-tabular ${opnameSummary.diffItems > 0 ? 'text-amber-700 dark:text-[var(--warning)]' : 'text-emerald-700 dark:text-[var(--success)]'}`}>
+                    {opnameSummary.diffItems} SKU ({opnameSummary.netUnitDiff >= 0 ? '+' : ''}{opnameSummary.netUnitDiff} btl)
+                  </p>
+                </div>
+                {opnameSummary.diffItems > 0 && (
+                  <div className="hidden sm:block">
+                    <p className="text-[10px] font-bold text-[var(--muted)] uppercase">Nilai Selisih</p>
+                    <p className={`font-mono font-extrabold num-tabular ${opnameSummary.netValueDiff >= 0 ? 'text-emerald-700 dark:text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+                      {opnameSummary.netValueDiff >= 0 ? '+' : ''}{formatRupiah(opnameSummary.netValueDiff)}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <Button
+                variant="primary"
+                isDisabled={opnameSummary.changed.length === 0 || isSavingBulkOpname}
+                onPress={handleSaveBulkOpname}
+                className="min-h-[44px] px-5 rounded-xl text-xs font-extrabold border border-transparent shrink-0"
+              >
+                {isSavingBulkOpname ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>
+                      Menyimpan {opnameSaveProgress ? `${opnameSaveProgress.done}/${opnameSaveProgress.total}` : '...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Scale className="w-4 h-4" />
+                    <span>Simpan Opname ({opnameSummary.changed.length} berubah)</span>
+                  </>
+                )}
+              </Button>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* MODAL 1: RESTOCK PRODUK                                                   */}
       {/* ========================================================================= */}
       <Modal.Backdrop
@@ -1468,7 +1945,7 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
               className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] w-full flex flex-col"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Modal.Icon className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 shrink-0">
                     <ArrowUpCircle className="w-4 h-4" />
@@ -1485,10 +1962,19 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                   </div>
                 </div>
 
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    setRestockProduct(null);
+                    setRestockFeedback(null);
+                  }}
                   aria-label="Tutup modal restock"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {restockProduct && (
@@ -1702,7 +2188,7 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
               className="relative p-0 gap-0 overflow-hidden bg-[var(--overlay)] text-[var(--overlay-foreground)] border-t sm:border border-[var(--border)] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] w-full flex flex-col"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
-              <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Modal.Icon className="w-9 h-9 rounded-xl bg-[var(--warning-soft)] text-amber-700 dark:text-[var(--warning)] border border-[var(--warning)]/35 shrink-0">
                     <Scale className="w-4 h-4" />
@@ -1719,10 +2205,19 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                   </div>
                 </div>
 
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    setCorrectingProduct(null);
+                    setCorrectionFeedback(null);
+                  }}
                   aria-label="Tutup modal koreksi stok"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {correctingProduct && (
@@ -1901,7 +2396,7 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
             >
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
               <form onSubmit={handleSaveNewProduct} className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+                <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                   <div className="min-w-0">
                     <Modal.Heading className="font-extrabold text-sm sm:text-base text-[var(--foreground)] truncate">
                       Tambah Master Produk Baru
@@ -1911,10 +2406,16 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                     </p>
                   </div>
 
-                  <Modal.CloseTrigger
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="outline"
+                    onPress={() => setIsAddModalOpen(false)}
                     aria-label="Tutup modal tambah produk"
-                    className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                  />
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                  >
+                    <X className="w-4 h-4 m-0" />
+                  </Button>
                 </Modal.Header>
 
                 <Modal.Body className="!mt-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-3.5 text-xs">
@@ -2209,7 +2710,7 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
               {editingProduct && (
                 <form onSubmit={handleSaveEditProduct} className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+                  <Modal.Header className="px-5 pt-2.5 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
                       <Modal.Heading className="font-extrabold text-sm sm:text-base text-[var(--foreground)] truncate">
                         Edit Info &amp; Harga Produk
@@ -2219,10 +2720,16 @@ export const StockManagementView: React.FC<StockManagementViewProps> = ({
                       </span>
                     </div>
 
-                    <Modal.CloseTrigger
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="outline"
+                      onPress={() => setEditingProduct(null)}
                       aria-label="Tutup modal edit produk"
-                      className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                    />
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                    >
+                      <X className="w-4 h-4 m-0" />
+                    </Button>
                   </Modal.Header>
 
                   <Modal.Body className="!mt-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-3.5 text-xs">

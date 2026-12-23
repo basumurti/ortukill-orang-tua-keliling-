@@ -11,23 +11,24 @@ import {
   RotateCcw,
   ChevronRight,
   Receipt,
-  Sparkles,
   Moon,
   Sun,
+  X,
+  Truck,
 } from 'lucide-react';
 import { useOverlayHistory } from '../utils/useOverlayHistory';
 import { AppConfirmDialog } from './AppConfirmDialog';
 import { AnimatedTabPill } from './ui/motion/MotionPrimitives';
 import { LiquidSurface } from './ui/glass/LiquidSurface';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface BottomNavigationProps {
-  activeTab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance';
-  setActiveTab: (tab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance') => void;
+  activeTab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance' | 'delivery';
+  setActiveTab: (tab: 'pos' | 'today' | 'history' | 'stock' | 'shift' | 'gas' | 'finance' | 'delivery') => void;
   todayCount: number;
   cartCount: number;
   isConnectedGas: boolean;
   onResetData: () => void;
-  onOpenAiCopilot?: () => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
 }
@@ -39,7 +40,6 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
   cartCount,
   isConnectedGas,
   onResetData,
-  onOpenAiCopilot,
   isDarkMode = false,
   onToggleDarkMode,
 }) => {
@@ -48,7 +48,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
 
   useOverlayHistory(isMoreMenuOpen, () => setIsMoreMenuOpen(false), 'bottom-more-menu');
 
-  const isMoreActive = activeTab === 'today' || activeTab === 'shift' || activeTab === 'gas';
+  const isMoreActive = activeTab === 'today' || activeTab === 'shift' || activeTab === 'gas' || activeTab === 'delivery';
 
   const navItems = [
     {
@@ -96,8 +96,8 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               <Drawer.Handle className="pt-2.5 pb-1 sm:hidden" />
 
               {/* Fixed Header */}
-              <Drawer.Header className="px-4 sm:px-5 pt-2 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
-                <div className="min-w-0">
+              <Drawer.Header className="px-4 sm:px-5 pt-2 sm:pt-4 pb-3 border-b border-[var(--border)] bg-[var(--overlay)] flex-row items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
                   <Drawer.Heading className="text-base font-bold text-[var(--foreground)] truncate">
                     Menu Lainnya
                   </Drawer.Heading>
@@ -105,14 +105,21 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                     Riwayat nota, tutup shift & koneksi Google Sheets
                   </p>
                 </div>
-                <Drawer.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setIsMoreMenuOpen(false)}
                   aria-label="Tutup menu"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Drawer.Header>
 
               {/* Scrollable Menu Items */}
               <Drawer.Body className="!mt-0 p-4 sm:p-5 space-y-2.5 pb-safe">
+                <PWAInstallButton onAfterAction={() => setIsMoreMenuOpen(false)} />
                 {/* Theme Switch Row */}
                 {onToggleDarkMode && (
                   <button
@@ -150,31 +157,39 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                   </button>
                 )}
 
-                {onOpenAiCopilot && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMoreMenuOpen(false);
-                      onOpenAiCopilot();
-                    }}
-                    className="w-full min-h-[56px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] hover:opacity-95 transition-opacity active:scale-[0.98] text-left cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
-                        <Sparkles className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[var(--foreground)] truncate">
-                          AI Copilot Kasir
-                        </p>
-                        <p className="text-xs text-[var(--muted)] truncate">
-                          Tambah stok, buat struk & cek omset
-                        </p>
-                      </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('delivery');
+                    setIsMoreMenuOpen(false);
+                  }}
+                  className={`w-full min-h-[56px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition-colors active:scale-[0.98] text-left cursor-pointer ${
+                    activeTab === 'delivery'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--foreground)]'
+                      : 'bg-[var(--surface-secondary)] hover:bg-[var(--surface-tertiary)] border-[var(--border)] text-[var(--foreground)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        activeTab === 'delivery'
+                          ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                          : 'bg-[var(--surface)] text-[var(--foreground)] border border-[var(--border)]'
+                      }`}
+                    >
+                      <Truck className="w-5 h-5" />
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                  </button>
-                )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[var(--foreground)] truncate">
+                        Order &amp; Kirim
+                      </p>
+                      <p className="text-xs text-[var(--muted)] truncate">
+                        Pesanan WA, titik Maps, edit nota &amp; laba bersih
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[var(--muted)] shrink-0" />
+                </button>
 
                 <button
                   type="button"

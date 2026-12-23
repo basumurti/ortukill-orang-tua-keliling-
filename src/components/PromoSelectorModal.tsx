@@ -172,7 +172,7 @@ export const PromoSelectorModal: React.FC<PromoSelectorModalProps> = ({
               <div className="w-10 h-1 rounded-full bg-[var(--separator)] mx-auto mt-2.5 sm:hidden shrink-0" />
 
               {/* Header */}
-              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3.5 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0 pr-14">
+              <Modal.Header className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3.5 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex-row items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Modal.Icon className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 shrink-0">
                     <Gift className="w-5 h-5" />
@@ -189,10 +189,16 @@ export const PromoSelectorModal: React.FC<PromoSelectorModalProps> = ({
                     </p>
                   </div>
                 </div>
-                <Modal.CloseTrigger
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="outline"
+                  onPress={onClose}
                   aria-label="Tutup modal promo"
-                  className="min-w-[44px] min-h-[44px] top-2 end-2 rounded-full"
-                />
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] p-0 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] shrink-0"
+                >
+                  <X className="w-4 h-4 m-0" />
+                </Button>
               </Modal.Header>
 
               {/* Tab Selector + Scrollable Panels */}
